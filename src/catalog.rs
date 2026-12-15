@@ -93,7 +93,9 @@ pub fn rejection(c: &Command) -> Option<String> {
         return Some("`palette arrange-panes` requires `resolve = \"layout presets\"`".into());
     }
     if c.resolve.as_deref() == Some(crate::arrange::PRESETS)
-        && (!arrangement || crate::arrange::arguments(&c.args).is_err())
+        && (!arrangement
+            || crate::arrange::arguments(&c.args).is_err()
+            || c.args.last().is_none_or(|arg| arg != "{}"))
     {
         return Some("`layout presets` requires `palette arrange-panes <tab> <pane> {}`".into());
     }
@@ -482,6 +484,9 @@ mod tests {
         e.args.pop();
         e.args.push("{}".into());
         assert_eq!(super::rejection(&e), None);
+        e.args.swap(3, 4);
+        assert!(super::rejection(&e).unwrap().contains("requires `palette"));
+        e.args.swap(3, 4);
         e.args.remove(2);
         assert!(super::rejection(&e).unwrap().contains("requires `palette"));
     }

@@ -376,36 +376,30 @@ where
 /// catalog entry reports itself the first time it is used instead of silently
 /// doing nothing (§4).
 fn dispatch(herdr: &Herdr, outcome: Outcome) -> Result<Option<String>, String> {
-    if let Outcome::Arrangement { command, confirmed } = outcome {
-        return arrange::apply(herdr, &command.args, confirmed)
-            .map(|()| None)
-            .map_err(|e| format!("{e}\n`{}` failed", command.id));
-    }
-    let (id, args) = argv(outcome);
-    herdr
-        .dispatch(&args)
-        .map_err(|e| format!("`{id}` failed: {e}"))
-}
-
-/// The id to name in a failure, and the argv to spawn. Split from `dispatch` so
-/// the assembly is checkable without a herdr binary.
-fn argv(outcome: Outcome) -> (String, Vec<String>) {
     match outcome {
-        Outcome::Command { id, args } => (id, args),
+        Outcome::Command { id, args } => herdr
+            .dispatch(&args)
+            .map_err(|e| format!("`{id}` failed: {e}")),
         Outcome::Action {
             id,
             plugin_id,
             action_id,
-        } => (
-            id,
-            [
-                "plugin", "action", "invoke", &action_id, "--plugin", &plugin_id,
-            ]
-            .map(str::to_owned)
-            .to_vec(),
-        ),
-        Outcome::Arrangement { command, .. } => (command.id, command.args),
+        } => herdr
+            .dispatch(&plugin_action_args(&plugin_id, &action_id))
+            .map_err(|e| format!("`{id}` failed: {e}")),
+        Outcome::Arrangement { command, confirmed } => {
+            arrange::apply(herdr, &command.args, confirmed)
+                .map(|()| None)
+                .map_err(|e| format!("{e}\n`{}` failed", command.id))
+        }
     }
+}
+
+fn plugin_action_args(plugin_id: &str, action_id: &str) -> [String; 6] {
+    [
+        "plugin", "action", "invoke", action_id, "--plugin", plugin_id,
+    ]
+    .map(str::to_owned)
 }
 
 fn outdated_note(actual: &str, required: &str) -> String {
@@ -447,6 +441,8 @@ case "$*" in
     echo '{"result":{"pane":{"tab_id":"w1:t2","terminal_title_stripped":"logs","foreground_cwd":"/nonexistent/b"},"type":"pane_info"}}' ;;
   "pane read w1:p3 --lines 120 --format text")
     echo 'tail -f server.log' ;;
+  "tab create")
+    echo '{"result":{"type":"ok"}}' ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 "#,
@@ -745,26 +741,19 @@ esac
 
     #[test]
     fn a_command_is_spawned_with_the_argv_it_carries() {
-        let (id, args) = argv(Outcome::Command {
+        let outcome = Outcome::Command {
             id: "tab.create".into(),
             args: vec!["tab".into(), "create".into()],
-        });
-        assert_eq!(id, "tab.create");
-        assert_eq!(args, ["tab", "create"]);
+        };
+        assert_eq!(dispatch(&stub_herdr("dispatch-command"), outcome), Ok(None));
     }
 
     /// Order is herdr's, not ours: the action id is the positional and `--plugin`
     /// follows it — put first, herdr rejects it with `unknown option` (#80).
     #[test]
     fn an_action_is_spawned_as_plugin_action_invoke() {
-        let (id, args) = argv(Outcome::Action {
-            id: "notes.capture".into(),
-            plugin_id: "notes".into(),
-            action_id: "capture".into(),
-        });
-        assert_eq!(id, "notes.capture");
         assert_eq!(
-            args,
+            plugin_action_args("notes", "capture"),
             ["plugin", "action", "invoke", "capture", "--plugin", "notes"]
         );
     }

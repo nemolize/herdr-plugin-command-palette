@@ -97,7 +97,11 @@ pub fn apply(herdr: &Herdr, args: &[String], confirmed: bool) -> Result<(), Stri
             ));
         }
         return Err(match arrangement.restore() {
-            Ok(()) => format!("Original layout is in place. {error}"),
+            Ok(true) => format!("Original layout is in place. {error}"),
+            Ok(false) => format!(
+                "Original layout is in place. Focus pane {} to restore its selection. {error}",
+                original.focused
+            ),
             Err(recovery) => {
                 let scratch = arrangement.scratch.as_deref().unwrap_or(&arrangement.label);
                 format!(
@@ -137,14 +141,14 @@ impl Arrangement<'_> {
         Ok(active)
     }
 
-    fn restore(&mut self) -> Result<(), String> {
+    fn restore(&mut self) -> Result<bool, String> {
         let anchor = &self.original.panes[0];
         if Layout::read(self.herdr, &self.original.tab, anchor).is_ok_and(|live| {
             live.panes == self.original.panes
                 && live.placements == self.original.placements
                 && live.focused == self.original.focused
         }) {
-            return Ok(());
+            return Ok(true);
         }
 
         // A failed CLI reply can follow a successful move. Find only the
@@ -160,7 +164,7 @@ impl Arrangement<'_> {
         self.replay(&self.original.placements, true)
     }
 
-    fn replay(&mut self, placements: &[Placement], restoring: bool) -> Result<(), String> {
+    fn replay(&mut self, placements: &[Placement], restoring: bool) -> Result<bool, String> {
         let parked = self.parked_panes()?;
         if !parked.iter().any(|&parked| parked) {
             self.scratch = None;
@@ -259,13 +263,14 @@ impl Arrangement<'_> {
             }
         }
         let live = Layout::read(self.herdr, &self.original.tab, &self.original.panes[0])?;
+        let focus_restored = live.focused == self.original.focused;
         if live.panes != self.original.panes
             || live.placements != placements
-            || (!restoring && live.focused != self.original.focused)
+            || (!restoring && !focus_restored)
         {
             return Err("Herdr did not return the requested layout and focus".into());
         }
-        Ok(())
+        Ok(focus_restored)
     }
 
     // Verify both involved tabs before issuing another move.

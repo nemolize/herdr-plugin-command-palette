@@ -8,6 +8,7 @@ import os
 import shlex
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import herdr_fixture as fixture
@@ -33,6 +34,40 @@ def main() -> int:
             server.wait(timeout=10)
     print(f"Layout, focus, terminals and recovery verified on Herdr {fixture.running_herdr_version()}")
     return 0
+
+
+def lose_move_reply(wrapper: str, move: int) -> str:
+    return f"""if [ "$1 $2" = "pane move" ]; then
+    count=0
+    if [ -f moves-{move} ]; then read -r count < moves-{move}; fi
+    count=$((count+1))
+    printf '%s\n' "$count" > moves-{move}
+    if [ "$count" = {move} ]; then
+        {wrapper} "$@" >/dev/null || exit $?
+        : > reply-lost-{move}
+        printf '%s\n' 'lost move reply' >&2
+        exit 1
+    fi
+fi
+"""
+
+
+def switch_during_move(wrapper: str, tab: str) -> str:
+    return f"""if [ "$1 $2 $4" = "pane move --new-tab" ]; then
+    {wrapper} "$@" > parked-reply || exit $?
+    {wrapper} tab focus {shlex.quote(tab)} >/dev/null || exit $?
+    cat parked-reply
+    exit
+fi
+"""
+
+
+def remove_preceding_tab(wrapper: str, tab: str) -> str:
+    return f"""if [ "$1 $2 $3" = "pane list --workspace" ] && [ ! -f closed-tab ]; then
+    {wrapper} tab close {shlex.quote(tab)} >/dev/null || exit $?
+    : > closed-tab
+fi
+"""
 
 
 def verify_arrangements(home: Path) -> None:
@@ -68,97 +103,72 @@ def verify_arrangements(home: Path) -> None:
         return identities
 
     wrapper = shlex.join([fixture.HERDR, "--session", fixture.SESSION])
-    def choose(label: str, focus: str, lost_move: int = 0, cancel: bool = False,
-               switch_to: str | None = None, other_tab: str | None = None,
-               no_confirmation: bool = False, switch_after_parking: str | None = None,
-               close_before_moving: str | None = None) -> None:
-        body = ""
-        if lost_move:
-            body = f"""if [ "$1 $2" = "pane move" ]; then
-    count=0
-    if [ -f moves-{lost_move} ]; then read -r count < moves-{lost_move}; fi
-    count=$((count+1))
-    printf '%s\n' "$count" > moves-{lost_move}
-    if [ "$count" = {lost_move} ]; then
-        {wrapper} "$@" >/dev/null || exit $?
-        : > reply-lost-{lost_move}
-        printf '%s\n' 'lost move reply' >&2
-        exit 1
-    fi
-fi
-"""
-        if switch_after_parking:
-            body = f"""if [ "$1 $2 $4" = "pane move --new-tab" ]; then
-    {wrapper} "$@" > parked-reply || exit $?
-    {wrapper} tab focus {shlex.quote(switch_after_parking)} >/dev/null || exit $?
-    cat parked-reply
-    exit
-fi
-"""
-        if close_before_moving:
-            body = f"""if [ "$1 $2 $3" = "pane list --workspace" ] && [ ! -f closed-tab ]; then
-    {wrapper} tab close {shlex.quote(close_before_moving)} >/dev/null || exit $?
-    : > closed-tab
-fi
-"""
+    @contextmanager
+    def picker(label: str, focus: str, *, target_tab: str = tab, body: str = ""):
         stub = write_stub(home / "arrange-herdr", f"#!/bin/sh\ncd {shlex.quote(str(home))} || exit 1\n"
                           + body + f'exec {wrapper} "$@"\n')
         palette = Palette(stub, home / "unused.log", home / "stderr", extra_env={
             "HOME": str(home),
             "XDG_CONFIG_HOME": str(home),
             "HERDR_PLUGIN_CONTEXT_JSON": json.dumps({
-                "focused_pane_id": focus, "tab_id": other_tab or tab, "workspace_id": workspace,
+                "focused_pane_id": focus, "tab_id": target_tab, "workspace_id": workspace,
             }),
         })
         try:
             assert palette.wait_until_squeezed("Splitpane:right", READY_TIMEOUT), visible(palette.painted)
             palette.send(b"arrange panes\r")
             assert palette.wait_until_squeezed("".join(label.split()), OUTCOME_TIMEOUT), visible(palette.painted)
-            if switch_to:
-                call("tab", "focus", switch_to)
-            palette.send(label.lower().encode() + b"\r")
-            if switch_to:
-                assert palette.wait_until_squeezed("Theoriginaltabisinactive.", OUTCOME_TIMEOUT), visible(palette.painted)
-                assert call("tab", "get", switch_to)["tab"]["focused"]
-                return
-            if close_before_moving:
-                assert palette.wait_until_squeezed(
-                    "Thetabisnowfirstinitsworkspace.", OUTCOME_TIMEOUT
-                ), visible(palette.painted)
-                return
-            confirm = other_tab is None and not no_confirmation
-            if confirm:
-                assert palette.wait_until_squeezed(
-                    "automaticnameandbasedirectorymaychange.", OUTCOME_TIMEOUT
-                ), visible(palette.painted)
-            if cancel:
-                palette.send(b"\r\x1b")
-                assert palette.wait_for_exit(EXIT_TIMEOUT) == 0, visible(palette.painted)
-                return
-            if confirm:
-                palette.send(b"\x1b[B\r")
-            if lost_move or switch_after_parking:
-                assert palette.wait_until_squeezed("Originallayoutisinplace.", OUTCOME_TIMEOUT), visible(palette.painted)
-                marker = f"reply-lost-{lost_move}" if lost_move else "parked-reply"
-                assert (home / marker).is_file()
-            else:
-                assert palette.wait_for_exit(EXIT_TIMEOUT) == 0, visible(palette.painted)
+            yield palette
         finally:
             palette.close()
+
+    def submit(palette: Palette, label: str) -> None:
+        palette.send(label.lower().encode() + b"\r")
+
+    def approve(palette: Palette) -> None:
+        assert palette.wait_until_squeezed(
+            "automaticnameandbasedirectorymaychange.", OUTCOME_TIMEOUT
+        ), visible(palette.painted)
+        palette.send(b"\x1b[B\r")
+
+    def expect_exit(palette: Palette) -> None:
+        assert palette.wait_for_exit(EXIT_TIMEOUT) == 0, visible(palette.painted)
+
+    def choose(label: str, focus: str, *, target_tab: str = tab, confirmation: bool = True) -> None:
+        with picker(label, focus, target_tab=target_tab) as palette:
+            submit(palette, label)
+            if confirmation:
+                approve(palette)
+            expect_exit(palette)
+
+    def check_inactive(label: str, focus: str, switched_to: str) -> None:
+        with picker(label, focus) as palette:
+            call("tab", "focus", switched_to)
+            submit(palette, label)
+            assert palette.wait_until_squeezed(
+                "Theoriginaltabisinactive.", OUTCOME_TIMEOUT
+            ), visible(palette.painted)
+            assert call("tab", "get", switched_to)["tab"]["focused"]
 
     original_tabs = tabs()
     b = split(a, ratio="0.7")
     two_terminals = terminals()
     original_two = layout()
-    choose("Side by side", b, no_confirmation=True)
+    choose("Side by side", b, confirmation=False)
     assert layout() == original_two and terminals() == two_terminals
-    choose("Stacked", b, cancel=True)
+    with picker("Stacked", b) as palette:
+        submit(palette, "Stacked")
+        assert palette.wait_until_squeezed(
+            "automaticnameandbasedirectorymaychange.", OUTCOME_TIMEOUT
+        ), visible(palette.painted)
+        palette.send(b"\r\x1b")
+        expect_exit(palette)
     assert layout() == original_two and tabs() == original_tabs
     other_tab = next(tab_id for tab_id, _ in original_tabs if tab_id != tab)
-    choose("Stacked", b, switch_to=other_tab)
+    check_inactive("Stacked", b, other_tab)
     assert layout() == original_two and tabs() == original_tabs
     call("tab", "focus", tab)
-    choose("Side by side", b, switch_to=other_tab)
+    check_inactive("Side by side", b, other_tab)
     assert layout() == original_two and tabs() == original_tabs
     call("tab", "focus", tab)
     sibling = home / "second-workspace"
@@ -166,13 +176,27 @@ fi
     unrelated_tab = call(
         "workspace", "create", "--cwd", str(sibling), "--no-focus"
     )["tab"]["tab_id"]
-    choose("Stacked", b, switch_to=unrelated_tab)
+    check_inactive("Stacked", b, unrelated_tab)
     assert layout() == original_two and tabs() == original_tabs
     call("tab", "focus", tab)
     call("pane", "focus", "--pane", b, "--direction", "left")
     focused_anchor = layout()
     assert focused_anchor["focused_pane_id"] == a, focused_anchor
-    choose("Stacked", a, switch_after_parking=other_tab)
+    with picker("Stacked", a, body=switch_during_move(wrapper, other_tab)) as palette:
+        submit(palette, "Stacked")
+        approve(palette)
+        assert palette.wait_until_squeezed("Originallayoutisinplace.", OUTCOME_TIMEOUT), visible(palette.painted)
+        assert (home / "parked-reply").is_file()
+    assert call("tab", "get", other_tab)["tab"]["focused"]
+    assert layout() == focused_anchor and terminals() == two_terminals and tabs() == original_tabs
+    call("tab", "focus", tab)
+    call("pane", "focus", "--pane", a, "--direction", "right")
+    with picker("Stacked", b, body=switch_during_move(wrapper, other_tab)) as palette:
+        submit(palette, "Stacked")
+        approve(palette)
+        assert palette.wait_until_squeezed(
+            f"Focuspane{b}torestoreitsselection.", OUTCOME_TIMEOUT
+        ), visible(palette.painted)
     assert call("tab", "get", other_tab)["tab"]["focused"]
     assert layout() == focused_anchor and terminals() == two_terminals and tabs() == original_tabs
     call("tab", "focus", tab)
@@ -209,18 +233,26 @@ fi
 
     original = layout()
     for lost_move in (1, 3):
-        choose("Three columns", c, lost_move=lost_move)
+        with picker("Three columns", c, body=lose_move_reply(wrapper, lost_move)) as palette:
+            submit(palette, "Three columns")
+            approve(palette)
+            assert palette.wait_until_squeezed("Originallayoutisinplace.", OUTCOME_TIMEOUT), visible(palette.painted)
+            assert (home / f"reply-lost-{lost_move}").is_file()
         assert layout() == original, layout()
         assert terminals() == three_terminals and tabs() == original_tabs
 
     call("tab", "focus", other_tab)
     d = next(p for p in call("pane", "list")["panes"] if p["focused"])["pane_id"]
     e = split(d)
-    choose("Stacked", e, other_tab=other_tab)
+    choose("Stacked", e, target_tab=other_tab, confirmation=False)
     second = call("pane", "layout", "--pane", e)["layout"]
     assert second["splits"][0]["direction"] == "down" and second["focused_pane_id"] == e, second
     assert layout() == original and tabs() == original_tabs
-    choose("Side by side", e, other_tab=other_tab, close_before_moving=tab)
+    with picker("Side by side", e, target_tab=other_tab, body=remove_preceding_tab(wrapper, tab)) as palette:
+        submit(palette, "Side by side")
+        assert palette.wait_until_squeezed(
+            "Thetabisnowfirstinitsworkspace.", OUTCOME_TIMEOUT
+        ), visible(palette.painted)
     assert call("pane", "layout", "--pane", e)["layout"] == second
     assert [tab_id for tab_id, _ in tabs()] == [other_tab]
 
