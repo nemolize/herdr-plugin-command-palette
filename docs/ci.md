@@ -87,10 +87,12 @@ reach them is added.
 
 ## The blocking model
 
-**`Lint`, `Test`, `E2ETests` and `Build` block; `Audit` reports.** A ruleset on
-the default branch requires those four check runs and holds the merge until each
-is green. `Audit` is deliberately outside that set, so it reports without
-preventing a merge.
+**`Lint`, `Test`, `E2ETests` and `Build` block; `Audit` and `changeset` report.**
+A ruleset on the default branch requires those four check runs and holds the
+merge until each is green. The `changeset` check reports PRs that change `src/`
+without adding a changeset or carrying `skip-changeset`. The `Version Packages`
+PR consumes changesets and updates version files outside `src/`, so it passes
+when its checks run.
 
 The ruleset also requires a pull request, forbids deletion and non-fast-forward
 pushes, and asks for no approving review — a repository with one maintainer

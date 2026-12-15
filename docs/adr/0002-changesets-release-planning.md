@@ -67,8 +67,9 @@ from commit subjects — without changing the merge policy.
   `cargo-release`, `cargo-dist` — were not weighed here either; that question
   stays open.
 - **A forgotten changeset ships nothing.** A user-visible change merged without
-  one reaches no release until a later changeset does. This is the price of
-  declared intent; review is what catches it.
+  one reaches no release until a later changeset does. The `changeset` check
+  reports missing files on PRs that change `src/`, with `skip-changeset` for
+  changes that need no release note. Review covers other user-visible paths.
 - **A fault in what the release reads from the drafted tree usually needs a
   new version.** A failed build leaves an untagged draft that later runs rebuild
   under the same version (`docs/release.md`, "Retrying a failed release").
