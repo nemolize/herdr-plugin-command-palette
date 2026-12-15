@@ -30,19 +30,19 @@ pub fn targets(herdr: &Herdr, tab: &str, pane: &str) -> Result<Vec<Target>, Stri
 fn plan(herdr: &Herdr, args: &[String]) -> Result<(Layout, Vec<Placement>), String> {
     let (tab, pane, preset) = arguments(args)?;
     let original = Layout::read(herdr, tab, pane)?;
-    let placements = Preset::choices(original.panes.len())
+    let mut placements = Preset::choices(original.panes.len())
         .find(|choice| choice.id == preset)
         .ok_or_else(|| "This preset is unavailable for the current pane count".to_string())?
         .placements();
+    if let ([requested], [existing]) = (placements.as_mut_slice(), original.placements.as_slice()) {
+        if requested.direction() == existing.direction() {
+            requested.ratio = existing.ratio;
+        }
+    }
     Ok((original, placements))
 }
 
-fn is_first_active_tab(herdr: &Herdr, layout: &Layout) -> Result<bool, String> {
-    if !herdr.tab_is_active(&layout.workspace, &layout.tab)? {
-        return Err(
-            "The original tab is inactive. Reopen the palette in it to arrange panes.".into(),
-        );
-    }
+fn is_first_tab(herdr: &Herdr, layout: &Layout) -> Result<bool, String> {
     let tabs = herdr.workspace_tabs(&layout.workspace)?;
     // Tab list follows the workspace's current order, including reordered tabs.
     let index = tabs
@@ -52,25 +52,27 @@ fn is_first_active_tab(herdr: &Herdr, layout: &Layout) -> Result<bool, String> {
     Ok(index == 0)
 }
 
+const INACTIVE_TAB: &str =
+    "The original tab is inactive. Reopen the palette in it to arrange panes.";
+const FIRST_TAB: &str = "The tab is now first in its workspace. Pick the layout again to confirm.";
+
 pub fn needs_confirmation(herdr: &Herdr, args: &[String]) -> Result<bool, String> {
     let (original, placements) = plan(herdr, args)?;
-    let first = is_first_active_tab(herdr, &original)?;
-    Ok(first && placements != original.placements)
+    if !herdr.tab_is_active(&original.workspace, &original.tab)? {
+        return Err(INACTIVE_TAB.into());
+    }
+    Ok(placements != original.placements && is_first_tab(herdr, &original)?)
 }
 
 pub fn apply(herdr: &Herdr, args: &[String], confirmed: bool) -> Result<(), String> {
     let (original, placements) = plan(herdr, args)?;
-    let first = is_first_active_tab(herdr, &original)?;
+    if !herdr.tab_is_active(&original.workspace, &original.tab)? {
+        return Err(INACTIVE_TAB.into());
+    }
     if placements == original.placements {
         return Ok(());
     }
     let tab = &original.tab;
-    if first && !confirmed {
-        return Err(
-            "The tab is now first in its workspace. Pick the layout again to confirm.".into(),
-        );
-    }
-
     let started = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -82,6 +84,7 @@ pub fn apply(herdr: &Herdr, args: &[String], confirmed: bool) -> Result<(), Stri
         label: format!("Arrange panes {}-{started}", std::process::id()),
         move_attempted: false,
         unexpected_source: false,
+        confirmed,
     };
     if let Err(error) = arrangement.replay(&placements, false) {
         if !arrangement.move_attempted {
@@ -113,9 +116,27 @@ struct Arrangement<'a> {
     label: String,
     move_attempted: bool,
     unexpected_source: bool,
+    confirmed: bool,
 }
 
 impl Arrangement<'_> {
+    fn check_before_move(&self, restoring: bool) -> Result<bool, String> {
+        if !self.confirmed && is_first_tab(self.herdr, self.original)? {
+            return Err(if restoring {
+                "The original tab is now first in its workspace and needs manual recovery.".into()
+            } else {
+                FIRST_TAB.into()
+            });
+        }
+        let active = self
+            .herdr
+            .tab_is_active(&self.original.workspace, &self.original.tab)?;
+        if !restoring && !active {
+            return Err(INACTIVE_TAB.into());
+        }
+        Ok(active)
+    }
+
     fn restore(&mut self) -> Result<(), String> {
         let anchor = &self.original.panes[0];
         if Layout::read(self.herdr, &self.original.tab, anchor).is_ok_and(|live| {
@@ -149,7 +170,6 @@ impl Arrangement<'_> {
             if parked[index] {
                 continue;
             }
-            self.move_attempted = true;
             let moved = if let Some(scratch) = self.scratch.as_deref() {
                 let target = self
                     .original
@@ -158,6 +178,8 @@ impl Arrangement<'_> {
                     .zip(parked)
                     .find_map(|(id, parked)| parked.then_some(id))
                     .ok_or("Temporary tab has no pane to split beside")?;
+                self.check_before_move(restoring)?;
+                self.move_attempted = true;
                 self.herdr.move_pane_within_workspace(
                     &self.original.workspace,
                     pane,
@@ -173,6 +195,8 @@ impl Arrangement<'_> {
                     Some(scratch),
                 )?
             } else {
+                self.check_before_move(restoring)?;
+                self.move_attempted = true;
                 self.herdr.move_pane_within_workspace(
                     &self.original.workspace,
                     pane,
@@ -203,17 +227,12 @@ impl Arrangement<'_> {
             }
             let pane = &self.original.panes[placement.pane];
             let beside = &self.original.panes[placement.beside];
-            let mut focus = "--no-focus";
-            if *pane == self.original.focused {
-                if self
-                    .herdr
-                    .tab_is_active(&self.original.workspace, &self.original.tab)?
-                {
-                    focus = "--focus";
-                } else if !restoring {
-                    return Err("The original tab became inactive during arrangement".into());
-                }
-            }
+            let active = self.check_before_move(restoring)?;
+            let focus = if active && *pane == self.original.focused {
+                "--focus"
+            } else {
+                "--no-focus"
+            };
             self.move_attempted = true;
             let moved = self.herdr.move_pane_within_workspace(
                 &self.original.workspace,

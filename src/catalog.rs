@@ -87,6 +87,17 @@ pub fn rejection(c: &Command) -> Option<String> {
     let texts = c.args.iter().filter(|a| *a == "{text}").count();
     let ids = c.args.iter().filter(|a| *a == "{}").count();
 
+    let arrangement = matches!(c.args.as_slice(), [namespace, verb, ..]
+        if namespace == "palette" && verb == "arrange-panes");
+    if arrangement && c.resolve.as_deref() != Some(crate::arrange::PRESETS) {
+        return Some("`palette arrange-panes` requires `resolve = \"layout presets\"`".into());
+    }
+    if c.resolve.as_deref() == Some(crate::arrange::PRESETS)
+        && (!arrangement || crate::arrange::arguments(&c.args).is_err())
+    {
+        return Some("`layout presets` requires `palette arrange-panes <tab> <pane> {}`".into());
+    }
+
     if c.resolve.is_some() && c.prompt.is_some() {
         return Some("`resolve` and `prompt` on one entry".into());
     }
@@ -461,6 +472,18 @@ mod tests {
 
         e.args[2] = "--path".into();
         assert_eq!(super::rejection(&e), None);
+    }
+
+    #[test]
+    fn internal_arrangement_requires_its_picker_and_arguments() {
+        let mut e = entry(&["palette", "arrange-panes", "{tab}", "{pane}", "two-stacked"]);
+        assert!(super::rejection(&e).unwrap().contains("requires `resolve"));
+        e.resolve = Some(crate::arrange::PRESETS.into());
+        e.args.pop();
+        e.args.push("{}".into());
+        assert_eq!(super::rejection(&e), None);
+        e.args.remove(2);
+        assert!(super::rejection(&e).unwrap().contains("requires `palette"));
     }
 
     #[test]

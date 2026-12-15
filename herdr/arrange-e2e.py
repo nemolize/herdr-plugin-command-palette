@@ -45,8 +45,10 @@ def verify_arrangements(home: Path) -> None:
     call("tab", "rename", tab, "Original tab")
     call("tab", "create", "--workspace", workspace, "--no-focus")
 
-    def split(pane: str) -> str:
-        return call("pane", "split", "--pane", pane, "--direction", "right", "--focus")["pane"]["pane_id"]
+    def split(pane: str, ratio: str = "0.5") -> str:
+        return call(
+            "pane", "split", "--pane", pane, "--direction", "right", "--ratio", ratio, "--focus"
+        )["pane"]["pane_id"]
 
     def layout() -> dict:
         return call("pane", "layout", "--pane", a)["layout"]
@@ -67,7 +69,9 @@ def verify_arrangements(home: Path) -> None:
 
     wrapper = shlex.join([fixture.HERDR, "--session", fixture.SESSION])
     def choose(label: str, focus: str, lost_move: int = 0, cancel: bool = False,
-               switch_to: str | None = None, other_tab: str | None = None) -> None:
+               switch_to: str | None = None, other_tab: str | None = None,
+               no_confirmation: bool = False, switch_after_parking: str | None = None,
+               close_before_moving: str | None = None) -> None:
         body = ""
         if lost_move:
             body = f"""if [ "$1 $2" = "pane move" ]; then
@@ -81,6 +85,20 @@ def verify_arrangements(home: Path) -> None:
         printf '%s\n' 'lost move reply' >&2
         exit 1
     fi
+fi
+"""
+        if switch_after_parking:
+            body = f"""if [ "$1 $2 $4" = "pane move --new-tab" ]; then
+    {wrapper} "$@" > parked-reply || exit $?
+    {wrapper} tab focus {shlex.quote(switch_after_parking)} >/dev/null || exit $?
+    cat parked-reply
+    exit
+fi
+"""
+        if close_before_moving:
+            body = f"""if [ "$1 $2 $3" = "pane list --workspace" ] && [ ! -f closed-tab ]; then
+    {wrapper} tab close {shlex.quote(close_before_moving)} >/dev/null || exit $?
+    : > closed-tab
 fi
 """
         stub = write_stub(home / "arrange-herdr", f"#!/bin/sh\ncd {shlex.quote(str(home))} || exit 1\n"
@@ -103,7 +121,13 @@ fi
                 assert palette.wait_until_squeezed("Theoriginaltabisinactive.", OUTCOME_TIMEOUT), visible(palette.painted)
                 assert call("tab", "get", switch_to)["tab"]["focused"]
                 return
-            if other_tab is None:
+            if close_before_moving:
+                assert palette.wait_until_squeezed(
+                    "Thetabisnowfirstinitsworkspace.", OUTCOME_TIMEOUT
+                ), visible(palette.painted)
+                return
+            confirm = other_tab is None and not no_confirmation
+            if confirm:
                 assert palette.wait_until_squeezed(
                     "automaticnameandbasedirectorymaychange.", OUTCOME_TIMEOUT
                 ), visible(palette.painted)
@@ -111,20 +135,23 @@ fi
                 palette.send(b"\r\x1b")
                 assert palette.wait_for_exit(EXIT_TIMEOUT) == 0, visible(palette.painted)
                 return
-            if other_tab is None:
+            if confirm:
                 palette.send(b"\x1b[B\r")
-            if lost_move:
+            if lost_move or switch_after_parking:
                 assert palette.wait_until_squeezed("Originallayoutisinplace.", OUTCOME_TIMEOUT), visible(palette.painted)
-                assert (home / f"reply-lost-{lost_move}").is_file()
+                marker = f"reply-lost-{lost_move}" if lost_move else "parked-reply"
+                assert (home / marker).is_file()
             else:
                 assert palette.wait_for_exit(EXIT_TIMEOUT) == 0, visible(palette.painted)
         finally:
             palette.close()
 
     original_tabs = tabs()
-    b = split(a)
+    b = split(a, ratio="0.7")
     two_terminals = terminals()
     original_two = layout()
+    choose("Side by side", b, no_confirmation=True)
+    assert layout() == original_two and terminals() == two_terminals
     choose("Stacked", b, cancel=True)
     assert layout() == original_two and tabs() == original_tabs
     other_tab = next(tab_id for tab_id, _ in original_tabs if tab_id != tab)
@@ -142,6 +169,14 @@ fi
     choose("Stacked", b, switch_to=unrelated_tab)
     assert layout() == original_two and tabs() == original_tabs
     call("tab", "focus", tab)
+    call("pane", "focus", "--pane", b, "--direction", "left")
+    focused_anchor = layout()
+    assert focused_anchor["focused_pane_id"] == a, focused_anchor
+    choose("Stacked", a, switch_after_parking=other_tab)
+    assert call("tab", "get", other_tab)["tab"]["focused"]
+    assert layout() == focused_anchor and terminals() == two_terminals and tabs() == original_tabs
+    call("tab", "focus", tab)
+    call("pane", "focus", "--pane", a, "--direction", "right")
     choose("Stacked", b)
     two = layout()
     assert two["splits"][0]["direction"] == "down" and two["focused_pane_id"] == b, two
@@ -185,6 +220,9 @@ fi
     second = call("pane", "layout", "--pane", e)["layout"]
     assert second["splits"][0]["direction"] == "down" and second["focused_pane_id"] == e, second
     assert layout() == original and tabs() == original_tabs
+    choose("Side by side", e, other_tab=other_tab, close_before_moving=tab)
+    assert call("pane", "layout", "--pane", e)["layout"] == second
+    assert [tab_id for tab_id, _ in tabs()] == [other_tab]
 
 
 if __name__ == "__main__":
