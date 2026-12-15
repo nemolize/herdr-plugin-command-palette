@@ -74,6 +74,7 @@ pub enum Stage {
         command: Command,
         targets: Vec<Target>,
     },
+    ConfirmArrangement(Command),
     Prompt {
         command: Command,
         args: Vec<String>,
@@ -92,6 +93,7 @@ pub enum Step {
     NeedsRepo(Command),
     /// Fetch this entry's targets and re-enter as `Stage::Targets`.
     NeedsTargets(Command),
+    CheckArrangement(Command),
     /// Seed this entry's input with the current name. A `Step` rather than a
     /// direct call because the name lives behind a list API, and `App` holds no
     /// herdr handle — every herdr call is the event loop's.
@@ -116,7 +118,15 @@ pub enum Outcome {
         plugin_id: String,
         action_id: String,
     },
+    Arrangement {
+        command: Command,
+        confirmed: bool,
+    },
 }
+
+const ARRANGEMENT_CHOICES: [&str; 2] = ["Keep current layout", "Arrange panes"];
+pub const ARRANGEMENT_WARNING: &str =
+    "The workspace's automatic name and base directory may change.";
 
 pub struct App {
     pub stage: Stage,
@@ -150,6 +160,17 @@ impl App {
         self.refilter();
     }
 
+    pub fn confirm_arrangement(&mut self, command: Command) {
+        self.stage = Stage::ConfirmArrangement(command);
+        self.status = None;
+        self.selection.clear_query();
+        self.refilter();
+    }
+
+    pub fn record_run(&mut self, id: &str) {
+        self.frecency.record(id);
+    }
+
     /// Opens the free-text stage with `seed` already typed, so renaming
     /// something is an edit of its current name rather than a retype.
     pub fn enter_prompt(&mut self, command: Command, seed: String) {
@@ -175,11 +196,11 @@ impl App {
         let notes = matches!(self.stage, Stage::Commands)
             .then_some(self.startup_notes.as_slice())
             .unwrap_or_default();
-        let parts: Vec<&str> = self
-            .status
-            .iter()
-            .chain(notes)
-            .map(String::as_str)
+        let warning =
+            matches!(self.stage, Stage::ConfirmArrangement(_)).then_some(ARRANGEMENT_WARNING);
+        let parts: Vec<&str> = warning
+            .into_iter()
+            .chain(self.status.iter().chain(notes).map(String::as_str))
             .collect();
         (!parts.is_empty()).then(|| parts.join(SEPARATOR))
     }
@@ -228,6 +249,7 @@ impl App {
         match &self.stage {
             Stage::Commands => self.candidates.len(),
             Stage::Targets { targets, .. } => targets.len(),
+            Stage::ConfirmArrangement(_) => ARRANGEMENT_CHOICES.len(),
             Stage::Prompt { .. } => 0,
         }
     }
@@ -240,6 +262,7 @@ impl App {
         match &self.stage {
             Stage::Commands => &self.candidates[i].title,
             Stage::Targets { targets, .. } => &targets[i].label,
+            Stage::ConfirmArrangement(_) => ARRANGEMENT_CHOICES[i],
             Stage::Prompt { .. } => "",
         }
     }
@@ -427,10 +450,23 @@ impl App {
             Stage::Targets { command, targets } => {
                 let target = &targets[i];
                 let args = substitute(&command.args, "{}", &target.id);
+                if command.resolve.as_deref() == Some(crate::arrange::PRESETS) {
+                    let mut command = command.clone();
+                    command.args = args;
+                    return Step::CheckArrangement(command);
+                }
                 let id = command.id.clone();
                 self.frecency.record(&id);
                 Step::Run(Outcome::Command { id, args })
             }
+            Stage::ConfirmArrangement(_) if i == 0 => {
+                self.leave_stage();
+                Step::Continue
+            }
+            Stage::ConfirmArrangement(command) => Step::Run(Outcome::Arrangement {
+                command: command.clone(),
+                confirmed: true,
+            }),
             Stage::Prompt { .. } => Step::Continue,
         }
     }

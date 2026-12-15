@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run every catalog entry against a real herdr and fail on any that it rejects.
+"""Run the catalog's CLI entries against a real Herdr and check their responses.
 
 The unit tests in `src/catalog.rs` check entries against a hand-copied
 transcription of `herdr <sub> <cmd> --help`, so they go stale the moment herdr
@@ -15,7 +15,7 @@ also answer with an envelope the palette accepts — a non-null `result` and no
 A resize or swap entry must also move its pane, since herdr answers both well
 when they change nothing (#119).
 
-Every entry gets its own fixture session, built from nothing and torn down
+Every CLI entry gets its own fixture session, built from nothing and torn down
 after. That is what makes running the destructive entries (`pane close`,
 `workspace close`) safe, and it removes the ordering coupling that would
 otherwise decide whether an entry finds the state it needs.
@@ -83,7 +83,7 @@ def note_if_pin_disagrees_with_running_herdr(
 
 
 def success_line(count: int, checked_against: str | None, running: str | None) -> str:
-    line = f"all {count} catalog entries ran against herdr {running or '(version unknown)'}"
+    line = f"all {count} CLI catalog entries ran against herdr {running or '(version unknown)'}"
     if checked_against and running != checked_against:
         line += f" (catalog checked_against = {checked_against})"
     return line
@@ -208,9 +208,13 @@ def main() -> int:
         return 1
 
     catalog = tomllib.loads(CATALOG.read_text())
-    entries = catalog.get("command", [])
-    if not entries:
-        print(f"no entries in {CATALOG}", file=sys.stderr)
+    # The palette dispatches this entry itself; arrange-e2e.py drives it.
+    cli_entries = [
+        entry for entry in catalog.get("command", [])
+        if entry["args"][:2] != ["palette", "arrange-panes"]
+    ]
+    if not cli_entries:
+        print(f"no CLI entries in {CATALOG}", file=sys.stderr)
         return 1
 
     checked_against = catalog.get("checked_against")
@@ -225,7 +229,7 @@ def main() -> int:
 
     bindings_home = Path(tempfile.mkdtemp(dir=herdr_fixture.FIXTURE_ROOT))
     try:
-        unknown_bindings = report_unknown_bindings(entries, bindings_home)
+        unknown_bindings = report_unknown_bindings(cli_entries, bindings_home)
     except RuntimeError as e:
         print(f"binding check could not run: {e}", file=sys.stderr)
         return 1
@@ -234,7 +238,7 @@ def main() -> int:
     for entry_id, action in unknown_bindings:
         print(f"FAIL {entry_id}: binding `{action}`", file=sys.stderr)
 
-    for entry in entries:
+    for entry in cli_entries:
         home = Path(tempfile.mkdtemp(dir=herdr_fixture.FIXTURE_ROOT))
         try:
             fixture = herdr_fixture.Fixture(
@@ -318,7 +322,7 @@ def main() -> int:
     if rejected or unaccepted or ineffective or broken or unknown_bindings:
         return 1
 
-    print(f"\n{success_line(len(entries), checked_against, running)}", file=sys.stderr)
+    print(f"\n{success_line(len(cli_entries), checked_against, running)}", file=sys.stderr)
     return 0
 
 

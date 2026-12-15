@@ -2,6 +2,7 @@
 //! here; the action hop only opens the pane.
 mod app;
 mod argv;
+mod arrange;
 mod brief;
 mod candidates;
 mod catalog;
@@ -13,6 +14,7 @@ mod glyph;
 mod herdr;
 mod input;
 mod keys;
+mod layout;
 mod line_edit;
 mod listing;
 mod ollama;
@@ -96,6 +98,10 @@ fn targets_for(
     context: &Context,
 ) -> Result<Vec<listing::Target>, String> {
     let resolve = command.resolve.as_deref().unwrap_or_default();
+    if resolve == arrange::PRESETS {
+        let (tab, pane, _) = arrange::arguments(&command.args)?;
+        return arrange::targets(herdr, tab, pane);
+    }
     if resolve != "worktree list" {
         return herdr.targets(resolve);
     }
@@ -218,8 +224,8 @@ fn run() -> Result<(), String> {
         let step = match next.take() {
             Some(step) => step,
             None => {
-                let drawn_rows = screen.draw(&mut app)?;
-                input::next_step(&mut app, drawn_rows)?
+                let area = screen.draw(&mut app)?;
+                input::next_step(&mut app, area)?
             }
         };
         match step {
@@ -249,6 +255,18 @@ fn run() -> Result<(), String> {
                 let seed = seed_for(&herdr, &command);
                 app.enter_prompt(command, seed);
             }
+            Step::CheckArrangement(command) => {
+                match arrange::needs_confirmation(&herdr, &command.args) {
+                    Ok(true) => app.confirm_arrangement(command),
+                    Ok(false) => {
+                        next = Some(Step::Run(Outcome::Arrangement {
+                            command,
+                            confirmed: false,
+                        }))
+                    }
+                    Err(e) => app.status = Some(e),
+                }
+            }
             Step::Generate { id, subject } => generate(
                 id,
                 subject,
@@ -260,6 +278,12 @@ fn run() -> Result<(), String> {
             // The ranking is saved before the dispatch is attempted, so a
             // failure still leaves the ordering updated — the user did pick it.
             Step::Run(outcome) => {
+                let arranging = if let Outcome::Arrangement { command, .. } = &outcome {
+                    app.record_run(&command.id);
+                    true
+                } else {
+                    false
+                };
                 if let Some(path) = frecency_path.as_deref() {
                     let _ = app.frecency().save(path);
                 }
@@ -270,6 +294,9 @@ fn run() -> Result<(), String> {
                     // Because a message printed after the popup closes is one
                     // nobody reads, the palette comes back carrying it instead.
                     Dispatched::Reopened(screen, e) => {
+                        if arranging {
+                            app.leave_stage();
+                        }
                         app.status = Some(e);
                         screen
                     }
@@ -337,30 +364,30 @@ where
 /// catalog entry reports itself the first time it is used instead of silently
 /// doing nothing (§4).
 fn dispatch(herdr: &Herdr, outcome: Outcome) -> Result<Option<String>, String> {
-    let (id, args) = argv(outcome);
-    herdr
-        .dispatch(&args)
-        .map_err(|e| format!("`{id}` failed: {e}"))
-}
-
-/// The id to name in a failure, and the argv to spawn. Split from `dispatch` so
-/// the assembly is checkable without a herdr binary.
-fn argv(outcome: Outcome) -> (String, Vec<String>) {
     match outcome {
-        Outcome::Command { id, args } => (id, args),
+        Outcome::Command { id, args } => herdr
+            .dispatch(&args)
+            .map_err(|e| format!("`{id}` failed: {e}")),
         Outcome::Action {
             id,
             plugin_id,
             action_id,
-        } => (
-            id,
-            [
-                "plugin", "action", "invoke", &action_id, "--plugin", &plugin_id,
-            ]
-            .map(str::to_owned)
-            .to_vec(),
-        ),
+        } => herdr
+            .dispatch(&plugin_action_args(&plugin_id, &action_id))
+            .map_err(|e| format!("`{id}` failed: {e}")),
+        Outcome::Arrangement { command, confirmed } => {
+            arrange::apply(herdr, &command.args, confirmed)
+                .map(|()| None)
+                .map_err(|e| format!("{e}\n`{}` failed", command.id))
+        }
     }
+}
+
+fn plugin_action_args(plugin_id: &str, action_id: &str) -> [String; 6] {
+    [
+        "plugin", "action", "invoke", action_id, "--plugin", plugin_id,
+    ]
+    .map(str::to_owned)
 }
 
 fn outdated_note(actual: &str, required: &str) -> String {
@@ -402,6 +429,8 @@ case "$*" in
     echo '{"result":{"pane":{"tab_id":"w1:t2","terminal_title_stripped":"logs","foreground_cwd":"/nonexistent/b"},"type":"pane_info"}}' ;;
   "pane read w1:p3 --lines 120 --format text")
     echo 'tail -f server.log' ;;
+  "tab create")
+    echo '{"result":{"type":"ok"}}' ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 "#,
@@ -700,26 +729,19 @@ esac
 
     #[test]
     fn a_command_is_spawned_with_the_argv_it_carries() {
-        let (id, args) = argv(Outcome::Command {
+        let outcome = Outcome::Command {
             id: "tab.create".into(),
             args: vec!["tab".into(), "create".into()],
-        });
-        assert_eq!(id, "tab.create");
-        assert_eq!(args, ["tab", "create"]);
+        };
+        assert_eq!(dispatch(&stub_herdr("dispatch-command"), outcome), Ok(None));
     }
 
     /// Order is herdr's, not ours: the action id is the positional and `--plugin`
     /// follows it — put first, herdr rejects it with `unknown option` (#80).
     #[test]
     fn an_action_is_spawned_as_plugin_action_invoke() {
-        let (id, args) = argv(Outcome::Action {
-            id: "notes.capture".into(),
-            plugin_id: "notes".into(),
-            action_id: "capture".into(),
-        });
-        assert_eq!(id, "notes.capture");
         assert_eq!(
-            args,
+            plugin_action_args("notes", "capture"),
             ["plugin", "action", "invoke", "capture", "--plugin", "notes"]
         );
     }

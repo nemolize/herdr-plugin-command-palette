@@ -87,7 +87,7 @@ jobs:
       - run: just release-test
 
   # The unit tests check the catalog against a transcribed `--help` table, which
-  # goes stale silently; this runs every entry against a real herdr (issue #24).
+  # goes stale silently; this runs the CLI entries against a real herdr (issue #24).
   # It also invokes the palette's open action twice there, since open-test's stubbed
   # collision envelope goes stale the same way (issue #133).
   E2ETests:
@@ -98,11 +98,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          rustflags: ""
+          cache-key: e2e
       - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: just@1.59.0
       - run: just fetch-herdr
       - run: just catalog-e2e
+      - run: just arrange-e2e
       - run: just popup-collision-e2e
 
   Build:

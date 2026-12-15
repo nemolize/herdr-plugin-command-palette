@@ -24,8 +24,7 @@ pub struct Command {
     pub args: Vec<String>,
     #[serde(default)]
     pub contexts: Vec<String>,
-    /// Names the list API whose rows become candidates for the `{}` in `args`.
-    /// Absent means the entry runs exactly as written.
+    /// Names the list API or palette picker that fills `{}` in `args`.
     #[serde(default)]
     pub resolve: Option<String>,
     /// The label to show above a free-text stage that fills the `{text}` in
@@ -87,6 +86,19 @@ pub fn load(path: &Path) -> Result<Catalog, String> {
 pub fn rejection(c: &Command) -> Option<String> {
     let texts = c.args.iter().filter(|a| *a == "{text}").count();
     let ids = c.args.iter().filter(|a| *a == "{}").count();
+
+    let arrangement = matches!(c.args.as_slice(), [namespace, verb, ..]
+        if namespace == "palette" && verb == "arrange-panes");
+    if arrangement && c.resolve.as_deref() != Some(crate::arrange::PRESETS) {
+        return Some("`palette arrange-panes` requires `resolve = \"layout presets\"`".into());
+    }
+    if c.resolve.as_deref() == Some(crate::arrange::PRESETS)
+        && (!arrangement
+            || crate::arrange::arguments(&c.args).is_err()
+            || c.args.last().is_none_or(|arg| arg != "{}"))
+    {
+        return Some("`layout presets` requires `palette arrange-panes <tab> <pane> {}`".into());
+    }
 
     if c.resolve.is_some() && c.prompt.is_some() {
         return Some("`resolve` and `prompt` on one entry".into());
@@ -186,7 +198,11 @@ mod tests {
                     assert!(
                         matches!(
                             r.as_str(),
-                            "pane list" | "tab list" | "workspace list" | "worktree list"
+                            "pane list"
+                                | "tab list"
+                                | "workspace list"
+                                | "worktree list"
+                                | crate::arrange::PRESETS
                         ),
                         "{}: unsupported resolve {r}",
                         e.id
@@ -338,6 +354,7 @@ mod tests {
             (&["pane", "resize"], 0),
             (&["pane", "close"], 1),
             (&["pane", "move"], 1),
+            (&["palette", "arrange-panes"], 3),
             // 2 is what an entry must supply, not what the CLI demands: pane's
             // `[LABEL]...` is optional only because `--clear` shares the verb.
             (&["pane", "rename"], 2),
@@ -457,6 +474,21 @@ mod tests {
 
         e.args[2] = "--path".into();
         assert_eq!(super::rejection(&e), None);
+    }
+
+    #[test]
+    fn internal_arrangement_requires_its_picker_and_arguments() {
+        let mut e = entry(&["palette", "arrange-panes", "{tab}", "{pane}", "two-stacked"]);
+        assert!(super::rejection(&e).unwrap().contains("requires `resolve"));
+        e.resolve = Some(crate::arrange::PRESETS.into());
+        e.args.pop();
+        e.args.push("{}".into());
+        assert_eq!(super::rejection(&e), None);
+        e.args.swap(3, 4);
+        assert!(super::rejection(&e).unwrap().contains("requires `palette"));
+        e.args.swap(3, 4);
+        e.args.remove(2);
+        assert!(super::rejection(&e).unwrap().contains("requires `palette"));
     }
 
     #[test]
