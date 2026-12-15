@@ -107,8 +107,7 @@ pub struct Layout {
 
 impl Layout {
     pub fn read(herdr: &Herdr, tab: &str, pane: &str) -> Result<Self, String> {
-        let mut result = herdr.call(&["pane", "layout", "--pane", pane])?;
-        let snapshot: Snapshot = serde_json::from_value(result["layout"].take())
+        let snapshot: Snapshot = serde_json::from_value(herdr.pane_layout(pane)?)
             .map_err(|_| "Herdr returned an unreadable pane layout".to_string())?;
         if snapshot.tab_id != tab || !snapshot.panes.iter().any(|p| p.pane_id == pane) {
             return Err("The source pane is no longer in the original tab".into());

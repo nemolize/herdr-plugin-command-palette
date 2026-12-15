@@ -46,7 +46,7 @@ impl Herdr {
     /// The CLI reports an API failure in its JSON body, and the body is what
     /// names it — the exit status is 1 for an API error and 1 for a missing
     /// binary alike, so it cannot tell the two apart on its own.
-    pub fn call(&self, args: &[impl AsRef<std::ffi::OsStr>]) -> Result<serde_json::Value, String> {
+    fn call(&self, args: &[impl AsRef<std::ffi::OsStr>]) -> Result<serde_json::Value, String> {
         let out = Proc::new(&self.bin)
             .args(args)
             .output()
@@ -296,6 +296,13 @@ impl Herdr {
             .get("pane")
             .cloned()
             .ok_or_else(|| "pane get returned no pane".to_string())
+    }
+
+    pub fn pane_layout(&self, pane: &str) -> Result<serde_json::Value, String> {
+        self.call(&["pane", "layout", "--pane", pane])?
+            .as_object_mut()
+            .and_then(|result| result.remove("layout"))
+            .ok_or_else(|| "Herdr returned no pane layout".into())
     }
 
     /// The last `lines` lines `pane` shows, as plain text — `--format text`

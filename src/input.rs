@@ -2,19 +2,18 @@
 //! driver. The pane entrypoint has a real TTY, unlike the action hop
 //! (docs/design.md §3).
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use ratatui::layout::Rect;
 
-use crate::app::{App, Step};
+use crate::app::{App, Outcome, Step};
 use crate::line_edit::Edit;
-use crate::ui::MIN_ROWS;
+use crate::ui::{arrangement_warning_fits, MIN_ROWS};
 
 /// Dismissal is Esc or picking an entry — there is no click-outside-to-dismiss,
 /// because no mouse events reach a plugin at all, and the palette's own binding
 /// cannot close it on 0.8.2 (§6).
 ///
-/// `drawn_rows` is the height of the frame on screen, not the terminal's size
-/// now: a key typed at a "too short" frame must not act on a list the popup
-/// grew back into before the key was read.
-pub fn next_step(app: &mut App, drawn_rows: u16) -> Result<Step, String> {
+/// Use the drawn frame because a key can arrive before a resize is redrawn.
+pub fn next_step(app: &mut App, drawn: Rect) -> Result<Step, String> {
     loop {
         // While a name is being generated the loop must come back without a
         // keypress, to pick up the answer the moment it lands.
@@ -22,7 +21,7 @@ pub fn next_step(app: &mut App, drawn_rows: u16) -> Result<Step, String> {
             return Ok(Step::Continue);
         }
         let event = event::read().map_err(|e| e.to_string())?;
-        if let Some(step) = apply(app, event, drawn_rows) {
+        if let Some(step) = apply(app, event, drawn) {
             return Ok(step);
         }
     }
@@ -34,7 +33,7 @@ const ANSWER_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 /// on and the loop should read again — separated from `next_step` so a key
 /// sequence can be driven through the same path a keypress takes, without a
 /// terminal (`wiring_tests`).
-fn apply(app: &mut App, event: Event, drawn_rows: u16) -> Option<Step> {
+fn apply(app: &mut App, event: Event, drawn: Rect) -> Option<Step> {
     // A resize has to redraw immediately rather than wait for a keypress:
     // on Termux the popup resizes exactly when the software keyboard is
     // raised, which is the moment the palette is being used (§5).
@@ -53,7 +52,7 @@ fn apply(app: &mut App, event: Event, drawn_rows: u16) -> Option<Step> {
         return Some(Step::Cancel);
     }
     // Nothing the user cannot see may change or run.
-    if drawn_rows < MIN_ROWS {
+    if drawn.height < MIN_ROWS {
         return Some(if key.code == KeyCode::Esc {
             Step::Cancel
         } else {
@@ -85,7 +84,12 @@ fn apply(app: &mut App, event: Event, drawn_rows: u16) -> Option<Step> {
             app.move_selection(1);
             Step::Continue
         }
-        KeyCode::Enter => app.confirm(),
+        KeyCode::Enter => match app.confirm() {
+            Step::Run(Outcome::Arrangement {
+                confirmed: true, ..
+            }) if !arrangement_warning_fits(drawn) => Step::Continue,
+            step => step,
+        },
         _ => {
             if let Some(edit) = Edit::from_key(key) {
                 app.edit(edit);
@@ -100,8 +104,8 @@ fn apply(app: &mut App, event: Event, drawn_rows: u16) -> Option<Step> {
 #[cfg(test)]
 mod wiring_tests {
     use super::*;
+    use crate::app::Candidate;
     use crate::app::Stage;
-    use crate::app::{Candidate, Outcome};
     use crate::catalog::Command;
     use crate::frecency::Frecency;
     use crate::herdr::PluginAction;
@@ -151,12 +155,35 @@ mod wiring_tests {
     fn press_at(rows: u16, app: &mut App, typed: &str, keys: &[KeyCode]) -> Option<Step> {
         let codes = typed.chars().map(KeyCode::Char).chain(keys.iter().copied());
         for code in codes {
-            match apply(app, key(code), rows) {
+            match apply(app, key(code), frame(rows)) {
                 None | Some(Step::Continue) => {}
                 Some(step) => return Some(step),
             }
         }
         None
+    }
+
+    fn frame(rows: u16) -> Rect {
+        Rect::new(0, 0, 58, rows)
+    }
+
+    #[test]
+    fn arrangement_requires_a_frame_that_shows_its_warning() {
+        let mut app = app_with(Vec::new());
+        app.confirm_arrangement(command("arrange", "Arrange panes...", &[], None));
+        let narrow = Rect::new(0, 0, 20, MIN_ROWS);
+        apply(&mut app, key(KeyCode::Down), narrow);
+        assert!(matches!(
+            apply(&mut app, key(KeyCode::Enter), narrow),
+            Some(Step::Continue)
+        ));
+        assert!(matches!(
+            apply(&mut app, key(KeyCode::Enter), frame(MIN_ROWS)),
+            Some(Step::Run(Outcome::Arrangement {
+                confirmed: true,
+                ..
+            }))
+        ));
     }
 
     fn renaming_workspace() -> App {
@@ -180,7 +207,7 @@ mod wiring_tests {
             panic!("{}", describe(&step));
         };
 
-        let step = apply(&mut app, key(KeyCode::Esc), MIN_ROWS);
+        let step = apply(&mut app, key(KeyCode::Esc), frame(MIN_ROWS));
         assert!(matches!(step, Some(Step::Continue)), "{}", describe(&step));
         assert!(!app.is_generating());
         assert!(
@@ -202,7 +229,7 @@ mod wiring_tests {
     fn esc_with_nothing_generating_still_goes_back() {
         let mut app = renaming_workspace();
         press(&mut app, "", &[KeyCode::Down]);
-        let step = apply(&mut app, key(KeyCode::Esc), MIN_ROWS);
+        let step = apply(&mut app, key(KeyCode::Esc), frame(MIN_ROWS));
         assert!(matches!(step, Some(Step::Continue)), "{}", describe(&step));
         assert!(matches!(app.stage, Stage::Commands));
     }
@@ -334,7 +361,7 @@ mod wiring_tests {
         assert!(press(&mut app, "split", &[]).is_none());
         assert_eq!(app.shown(), 1);
 
-        assert!(apply(&mut app, ctrl('u'), MIN_ROWS).is_some());
+        assert!(apply(&mut app, ctrl('u'), frame(MIN_ROWS)).is_some());
         assert_eq!(app.query(), "");
         assert_eq!(app.shown(), 2);
     }
@@ -353,7 +380,7 @@ mod wiring_tests {
         let mut app = app_with(vec![picked.clone()]);
         app.enter_prompt(picked, "editor".into());
 
-        assert!(apply(&mut app, ctrl('a'), MIN_ROWS).is_some());
+        assert!(apply(&mut app, ctrl('a'), frame(MIN_ROWS)).is_some());
         match press(&mut app, "my ", &[KeyCode::Enter]) {
             Some(Step::Run(Outcome::Command { args, .. })) => {
                 assert_eq!(args, ["tab", "rename", "t1", "my editor"]);
@@ -368,9 +395,9 @@ mod wiring_tests {
             command("split.right", "Split pane: right", &["split"], None),
             command("split.down", "Split pane: down", &["split"], None),
         ]);
-        apply(&mut app, ctrl('n'), MIN_ROWS);
+        apply(&mut app, ctrl('n'), frame(MIN_ROWS));
         assert_eq!(app.selection.state.selected(), Some(1));
-        apply(&mut app, ctrl('p'), MIN_ROWS);
+        apply(&mut app, ctrl('p'), frame(MIN_ROWS));
         assert_eq!(app.selection.state.selected(), Some(0));
     }
 
@@ -428,7 +455,7 @@ mod wiring_tests {
             assert!(matches!(app.stage, Stage::Commands), "{code:?}");
         }
         assert!(matches!(
-            apply(&mut app, ctrl('u'), short),
+            apply(&mut app, ctrl('u'), frame(short)),
             Some(Step::Continue)
         ));
         assert_eq!(app.query(), "split", "Ctrl-U");
@@ -465,7 +492,7 @@ mod wiring_tests {
             kind: KeyEventKind::Press,
             state: KeyEventState::NONE,
         });
-        let step = apply(&mut app, ctrl_c, short);
+        let step = apply(&mut app, ctrl_c, frame(short));
         assert!(matches!(step, Some(Step::Cancel)), "{}", describe(&step));
     }
 

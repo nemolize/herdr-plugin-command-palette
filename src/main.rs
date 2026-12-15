@@ -225,19 +225,7 @@ fn run() -> Result<(), String> {
             Some(step) => step,
             None => {
                 let area = screen.draw(&mut app)?;
-                let step = input::next_step(&mut app, area.height)?;
-                if matches!(
-                    step,
-                    Step::Run(Outcome::Arrangement {
-                        confirmed: true,
-                        ..
-                    })
-                ) && !ui::arrangement_warning_fits(area)
-                {
-                    Step::Continue
-                } else {
-                    step
-                }
+                input::next_step(&mut app, area)?
             }
         };
         match step {
