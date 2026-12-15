@@ -105,7 +105,7 @@ catalog-e2e:
 # Exercise the multi-move command through the palette with a real Herdr server.
 arrange-e2e:
     cargo build --locked
-    python3 herdr/palette-e2e.py --real-arrange
+    python3 herdr/arrange-e2e.py
 
 # Not part of `ci` for the same reason: it needs a fetched herdr too.
 popup-collision-e2e:

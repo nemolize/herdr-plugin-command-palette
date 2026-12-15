@@ -2,6 +2,8 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::Deserialize;
+
 use crate::herdr::Herdr;
 use crate::layout::{Layout, Placement, Preset};
 use crate::listing::Target;
@@ -27,14 +29,68 @@ pub fn targets(herdr: &Herdr, tab: &str, pane: &str) -> Result<Vec<Target>, Stri
         .collect())
 }
 
-pub fn apply(herdr: &Herdr, tab: &str, pane: &str, preset: &str) -> Result<(), String> {
+fn plan(herdr: &Herdr, args: &[String]) -> Result<(Layout, Vec<Placement>), String> {
+    let (tab, pane, preset) = arguments(args)?;
     let original = Layout::read(herdr, tab, pane)?;
     let placements = Preset::choices(original.panes.len())
         .find(|choice| choice.id == preset)
         .ok_or_else(|| "This preset is unavailable for the current pane count".to_string())?
         .placements();
+    Ok((original, placements))
+}
+
+#[derive(Deserialize)]
+struct Tab {
+    tab_id: String,
+}
+
+fn tab_is_active(herdr: &Herdr, layout: &Layout) -> Result<bool, String> {
+    let result = herdr.call(&["workspace", "get", &layout.workspace])?;
+    let workspace = &result["workspace"];
+    let focused = workspace["focused"]
+        .as_bool()
+        .ok_or("Herdr returned no focus state for the workspace")?;
+    let active_tab = workspace["active_tab_id"]
+        .as_str()
+        .ok_or("Herdr returned no active tab for the workspace")?;
+    Ok(focused && active_tab == layout.tab)
+}
+
+fn is_first_active_tab(herdr: &Herdr, layout: &Layout) -> Result<bool, String> {
+    if !tab_is_active(herdr, layout)? {
+        return Err(
+            "The original tab is inactive. Reopen the palette in it to arrange panes.".into(),
+        );
+    }
+    let mut result = herdr.call(&["tab", "list", "--workspace", &layout.workspace])?;
+    let tabs: Vec<Tab> = serde_json::from_value(result["tabs"].take())
+        .map_err(|_| "Herdr returned an unreadable tab list".to_string())?;
+    // Tab list follows the workspace's current order, including reordered tabs.
+    let index = tabs
+        .iter()
+        .position(|tab| tab.tab_id == layout.tab)
+        .ok_or("The original tab is gone")?;
+    Ok(index == 0)
+}
+
+pub fn needs_confirmation(herdr: &Herdr, args: &[String]) -> Result<bool, String> {
+    let (original, placements) = plan(herdr, args)?;
+    if placements == original.placements {
+        return Ok(false);
+    }
+    is_first_active_tab(herdr, &original)
+}
+
+pub fn apply(herdr: &Herdr, args: &[String], confirmed: bool) -> Result<(), String> {
+    let (original, placements) = plan(herdr, args)?;
     if placements == original.placements {
         return Ok(());
+    }
+    let tab = &original.tab;
+    if is_first_active_tab(herdr, &original)? && !confirmed {
+        return Err(
+            "The tab is now first in its workspace. Pick the layout again to confirm.".into(),
+        );
     }
 
     let started = SystemTime::now()
@@ -49,7 +105,7 @@ pub fn apply(herdr: &Herdr, tab: &str, pane: &str, preset: &str) -> Result<(), S
         move_attempted: false,
         unexpected_source: false,
     };
-    if let Err(error) = arrangement.replay(&placements) {
+    if let Err(error) = arrangement.replay(&placements, false) {
         if !arrangement.move_attempted {
             return Err(error);
         }
@@ -113,17 +169,17 @@ impl Arrangement<'_> {
                     .map(str::to_owned)
             });
         }
-        self.replay(&self.original.placements)
+        self.replay(&self.original.placements, true)
     }
 
-    fn replay(&mut self, placements: &[Placement]) -> Result<(), String> {
-        let locations = self.locations()?;
-        if !locations.iter().any(|&parked| parked) {
+    fn replay(&mut self, placements: &[Placement], restoring: bool) -> Result<(), String> {
+        let parked = self.parked_panes()?;
+        if !parked.iter().any(|&parked| parked) {
             self.scratch = None;
         }
         for (index, pane) in self.original.panes.iter().enumerate().skip(1) {
-            let locations = self.locations()?;
-            if locations[index] {
+            let parked = self.parked_panes()?;
+            if parked[index] {
                 continue;
             }
             self.move_attempted = true;
@@ -132,7 +188,7 @@ impl Arrangement<'_> {
                     .original
                     .panes
                     .iter()
-                    .zip(locations)
+                    .zip(parked)
                     .find_map(|(id, parked)| parked.then_some(id))
                     .ok_or("Temporary tab has no pane to split beside")?;
                 self.move_pane(
@@ -172,17 +228,20 @@ impl Arrangement<'_> {
             }
         }
         for placement in placements {
-            let locations = self.locations()?;
-            if !locations[placement.pane] || locations[placement.beside] {
+            let parked = self.parked_panes()?;
+            if !parked[placement.pane] || parked[placement.beside] {
                 return Err("Pane positions changed during arrangement".into());
             }
             let pane = &self.original.panes[placement.pane];
             let beside = &self.original.panes[placement.beside];
-            let focus = if *pane == self.original.focused {
-                "--focus"
-            } else {
-                "--no-focus"
-            };
+            let mut focus = "--no-focus";
+            if *pane == self.original.focused {
+                if tab_is_active(self.herdr, self.original)? {
+                    focus = "--focus";
+                } else if !restoring {
+                    return Err("The original tab became inactive during arrangement".into());
+                }
+            }
             self.move_attempted = true;
             let moved = self.move_pane(
                 pane,
@@ -210,16 +269,15 @@ impl Arrangement<'_> {
         let live = Layout::read(self.herdr, &self.original.tab, &self.original.panes[0])?;
         if live.panes != self.original.panes
             || live.placements != placements
-            || live.focused != self.original.focused
+            || (!restoring && live.focused != self.original.focused)
         {
             return Err("Herdr did not return the requested layout and focus".into());
         }
         Ok(())
     }
 
-    // True for panes in the temporary tab. Before moving anything, ensure
-    // the two involved tabs contain only the panes from the starting layout.
-    fn locations(&self) -> Result<Vec<bool>, String> {
+    // Verify both involved tabs before issuing another move.
+    fn parked_panes(&self) -> Result<Vec<bool>, String> {
         let mut locations = vec![None; self.original.panes.len()];
         for row in self.herdr.workspace_panes(&self.original.workspace)? {
             let tab = row["tab_id"]

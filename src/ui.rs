@@ -43,11 +43,11 @@ impl Screen {
         }
     }
 
-    /// Returns the height drawn at, which is what the user is looking at.
-    pub fn draw(&mut self, app: &mut App) -> Result<u16, String> {
+    /// Returns the size of the frame shown to the user.
+    pub fn draw(&mut self, app: &mut App) -> Result<Rect, String> {
         self.terminal
             .draw(|f| render(f, app))
-            .map(|frame| frame.area.height)
+            .map(|frame| frame.area)
             .map_err(|e| e.to_string())
     }
 }
@@ -70,6 +70,14 @@ const INPUT_ROWS: u16 = 1;
 
 const FOOTER_ROWS: u16 = 1;
 
+pub fn arrangement_warning_fits(area: Rect) -> bool {
+    let warning = status::paragraph(crate::app::ARRANGEMENT_WARNING);
+    let reserved = INPUT_ROWS + FLOOR_KEPT_CANDIDATE_ROWS;
+    area.width > 0
+        && area.height >= MIN_ROWS
+        && !status::fit(&warning, area.width, area.height, reserved).1
+}
+
 pub fn render(f: &mut Frame, app: &mut App) {
     let rows = f.area().height;
     if rows < MIN_ROWS {
@@ -84,7 +92,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
     // Herdr draws the pane's own frame; a second Block here doubled it. Its
     // title is static, so Targets shows the command name on a line of its own.
     let header = match &app.stage {
-        Stage::Commands => None,
+        Stage::Commands | Stage::ConfirmArrangement(_) => None,
         Stage::Targets { command, .. } => Some(command.title.clone()),
         Stage::Prompt { command, .. } => Some(
             command
@@ -323,7 +331,9 @@ fn render_clusters(f: &mut Frame, clusters: &[String], x: u16, area: Rect) {
 fn render_footer(f: &mut Frame, app: &App, area: Rect) {
     let esc = match app.stage {
         Stage::Commands => "esc to close",
-        Stage::Targets { .. } | Stage::Prompt { .. } => "esc to go back",
+        Stage::Targets { .. } | Stage::Prompt { .. } | Stage::ConfirmArrangement(_) => {
+            "esc to go back"
+        }
     };
     // The typing stage lists nothing, so counts there would read 0/0.
     let counts = match app.generate_row() {
@@ -368,6 +378,12 @@ mod render_tests {
     use ratatui::backend::TestBackend;
     use std::path::Path;
     use unicode_segmentation::UnicodeSegmentation;
+
+    #[test]
+    fn arrangement_requires_room_for_the_full_warning() {
+        assert!(arrangement_warning_fits(Rect::new(0, 0, 32, MIN_ROWS)));
+        assert!(!arrangement_warning_fits(Rect::new(0, 0, 12, MIN_ROWS)));
+    }
 
     fn command(id: &str, title: &str, resolve: Option<&str>) -> Command {
         Command {

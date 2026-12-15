@@ -478,12 +478,16 @@ mod wiring_tests {
             Some(Step::Cancel) => "Cancel".into(),
             Some(Step::NeedsRepo(c)) => format!("NeedsRepo({})", c.id),
             Some(Step::NeedsTargets(c)) => format!("NeedsTargets({})", c.id),
+            Some(Step::CheckArrangement(c)) => format!("CheckArrangement({})", c.id),
             Some(Step::NeedsPrompt(c)) => format!("NeedsPrompt({})", c.id),
             Some(Step::Generate { id, subject }) => format!("Generate({id}, {subject:?})"),
             Some(Step::Run(Outcome::Command { id, args })) => {
                 format!("Run({id}: {})", args.join(" "))
             }
             Some(Step::Run(Outcome::Action { id, .. })) => format!("Run(action {id})"),
+            Some(Step::Run(Outcome::Arrangement { command, .. })) => {
+                format!("Run(arrangement {})", command.id)
+            }
         }
     }
 }

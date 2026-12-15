@@ -224,8 +224,21 @@ fn run() -> Result<(), String> {
         let step = match next.take() {
             Some(step) => step,
             None => {
-                let drawn_rows = screen.draw(&mut app)?;
-                input::next_step(&mut app, drawn_rows)?
+                let area = screen.draw(&mut app)?;
+                let step = input::next_step(&mut app, area.height)?;
+                if matches!(
+                    step,
+                    Step::Run(Outcome::Arrangement {
+                        confirmed: true,
+                        ..
+                    })
+                ) && !ui::arrangement_warning_fits(area)
+                {
+                    app.status = Some("Widen the popup to read the warning and confirm.".into());
+                    Step::Continue
+                } else {
+                    step
+                }
             }
         };
         match step {
@@ -254,6 +267,13 @@ fn run() -> Result<(), String> {
             Step::NeedsPrompt(command) => {
                 let seed = seed_for(&herdr, &command);
                 app.enter_prompt(command, seed);
+            }
+            Step::CheckArrangement(command) => {
+                match arrange::needs_confirmation(&herdr, &command.args) {
+                    Ok(true) => app.confirm_arrangement(command),
+                    Ok(false) => next = Some(app.run_arrangement(command, false)),
+                    Err(e) => app.status = Some(e),
+                }
             }
             Step::Generate { id, subject } => generate(
                 id,
@@ -343,15 +363,15 @@ where
 /// catalog entry reports itself the first time it is used instead of silently
 /// doing nothing (§4).
 fn dispatch(herdr: &Herdr, outcome: Outcome) -> Result<Option<String>, String> {
-    let (id, args) = argv(outcome);
-    let result = if args.first().is_some_and(|arg| arg == "palette") {
-        arrange::arguments(&args)
-            .and_then(|(tab, pane, preset)| arrange::apply(herdr, tab, pane, preset))
+    if let Outcome::Arrangement { command, confirmed } = outcome {
+        return arrange::apply(herdr, &command.args, confirmed)
             .map(|()| None)
-    } else {
-        herdr.dispatch(&args)
-    };
-    result.map_err(|e| format!("`{id}` failed: {e}"))
+            .map_err(|e| format!("`{}` failed: {e}", command.id));
+    }
+    let (id, args) = argv(outcome);
+    herdr
+        .dispatch(&args)
+        .map_err(|e| format!("`{id}` failed: {e}"))
 }
 
 /// The id to name in a failure, and the argv to spawn. Split from `dispatch` so
@@ -371,6 +391,7 @@ fn argv(outcome: Outcome) -> (String, Vec<String>) {
             .map(str::to_owned)
             .to_vec(),
         ),
+        Outcome::Arrangement { command, .. } => (command.id, command.args),
     }
 }
 

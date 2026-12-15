@@ -24,8 +24,7 @@ pub struct Command {
     pub args: Vec<String>,
     #[serde(default)]
     pub contexts: Vec<String>,
-    /// Names the list API whose rows become candidates for the `{}` in `args`.
-    /// Absent means the entry runs exactly as written.
+    /// Names the list API or palette picker that fills `{}` in `args`.
     #[serde(default)]
     pub resolve: Option<String>,
     /// The label to show above a free-text stage that fills the `{text}` in
