@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.0
+
+### Minor Changes
+
+- 13e326c: Add Arrange panes to switch a tab with two or three live panes between layout presets.
+
 ## 0.12.0
 
 ### Minor Changes
