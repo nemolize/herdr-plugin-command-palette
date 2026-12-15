@@ -185,7 +185,8 @@ writing the pane logic:
 Dispatch back into Herdr goes through `$HERDR_BIN_PATH` (the full CLI, ~91
 methods, JSON responses). The raw newline-delimited JSON socket at
 `$HERDR_SOCKET_PATH` is available but unnecessary — the CLI covers the surface
-and costs one process spawn per action.
+and costs one process spawn per call. `Arrange panes...` makes several calls
+to move the live panes through a temporary tab.
 
 ## 4. The command catalog — the part that carries maintenance risk
 
@@ -200,7 +201,7 @@ them would make the palette worse, not better: every rarely-used entry is noise
 in front of the handful that matter. The catalog grows on demand, from use.
 
 Twenty entries also keeps the drift surface small, which still matters now that
-CI checks them: each entry costs a fixture session of its own (below).
+CI checks them: each CLI entry costs a fixture session of its own (below).
 
 Each entry names a title, the argv to run, and the contexts it is valid in:
 
@@ -218,7 +219,7 @@ the same operation so the palette can show its key (§10).
 The risk is honest and worth stating plainly: **this catalog drifts when Herdr
 changes its CLI.** Three mitigations:
 
-- **CI runs every entry against a real herdr** (`herdr/catalog-e2e.py`, #24).
+- **CI runs every CLI entry against a real herdr** (`herdr/catalog-e2e.py`, #24).
   Each entry gets its own fixture session under `XDG_CONFIG_HOME`, so the
   destructive entries are safe to run and no entry depends on what a previous
   one left behind. herdr's clap layer accepts a wrong flag *combination* and its
@@ -234,6 +235,8 @@ changes its CLI.** Three mitigations:
   pane, read from `herdr pane layout` before and after: herdr answers both
   well when they change nothing, so the fixture surrounds `{pane}` with a
   neighbour on every side and a no-op or wrong-way entry fails (#119).
+  `just arrange-e2e` drives the palette-owned `Arrange panes...` command in a
+  PTY connected to a real Herdr server and verifies its layouts and recovery.
 - Pin the catalog's `checked_against` and bump it deliberately when the catalog
   is re-checked against a new release. It is deliberately not called
   `min_herdr_version`: the manifest's key of that name is a hard install gate,

@@ -2,6 +2,7 @@
 //! here; the action hop only opens the pane.
 mod app;
 mod argv;
+mod arrange;
 mod brief;
 mod candidates;
 mod catalog;
@@ -13,6 +14,7 @@ mod glyph;
 mod herdr;
 mod input;
 mod keys;
+mod layout;
 mod line_edit;
 mod listing;
 mod ollama;
@@ -96,6 +98,10 @@ fn targets_for(
     context: &Context,
 ) -> Result<Vec<listing::Target>, String> {
     let resolve = command.resolve.as_deref().unwrap_or_default();
+    if resolve == arrange::PRESETS {
+        let (tab, pane, _) = arrange::arguments(&command.args)?;
+        return arrange::targets(herdr, tab, pane);
+    }
     if resolve != "worktree list" {
         return herdr.targets(resolve);
     }
@@ -338,9 +344,14 @@ where
 /// doing nothing (§4).
 fn dispatch(herdr: &Herdr, outcome: Outcome) -> Result<Option<String>, String> {
     let (id, args) = argv(outcome);
-    herdr
-        .dispatch(&args)
-        .map_err(|e| format!("`{id}` failed: {e}"))
+    let result = if args.first().is_some_and(|arg| arg == "palette") {
+        arrange::arguments(&args)
+            .and_then(|(tab, pane, preset)| arrange::apply(herdr, tab, pane, preset))
+            .map(|()| None)
+    } else {
+        herdr.dispatch(&args)
+    };
+    result.map_err(|e| format!("`{id}` failed: {e}"))
 }
 
 /// The id to name in a failure, and the argv to spawn. Split from `dispatch` so

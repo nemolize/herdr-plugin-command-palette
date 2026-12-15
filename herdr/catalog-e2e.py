@@ -208,7 +208,11 @@ def main() -> int:
         return 1
 
     catalog = tomllib.loads(CATALOG.read_text())
-    entries = catalog.get("command", [])
+    # The palette dispatches this entry itself; palette-e2e.py drives it.
+    entries = [
+        entry for entry in catalog.get("command", [])
+        if entry["args"][:2] != ["palette", "arrange-panes"]
+    ]
     if not entries:
         print(f"no entries in {CATALOG}", file=sys.stderr)
         return 1

@@ -21,6 +21,7 @@ import json
 import os
 import pty
 import select
+import shlex
 import signal
 import struct
 import sys
@@ -869,7 +870,165 @@ def a_generated_name_lands_without_a_keypress(scratch: Path) -> bool:
         palette.close()
 
 
+def arranging_panes_offers_presets_and_reports_a_refused_move(scratch: Path) -> bool:
+    area = {"x": 0, "y": 0, "width": 80, "height": 24}
+    panes = [
+        {"pane_id": f"w1:p{i}", "tab_id": "w1:t1", "rect": dict(area, x=x, width=40)}
+        for i, x in [(1, 0), (2, 40)]
+    ]
+    layout = {
+        "tab_id": "w1:t1", "workspace_id": "w1", "focused_pane_id": "w1:p1",
+        "zoomed": False, "area": area, "panes": panes,
+        "splits": [{"id": "split_0_root", "direction": "right", "ratio": 0.5, "rect": area}],
+    }
+    responses = {
+        "pane layout": {"layout": layout},
+        "pane list": {"panes": panes},
+        "pane move": {"move_result": {"changed": False, "reason": "zoomed_tab"}},
+    }
+    script = 'case "$1 $2" in\n' + "".join(
+        f'  "{command}") echo \'{json.dumps({"result": reply})}\' ;;\n'
+        for command, reply in responses.items()
+    ) + "esac"
+    stub = write_stub(scratch / "herdr-arrange", STUB % script)
+    log = scratch / "arrange.log"
+    palette = Palette(stub, log, scratch / "arrange.stderr")
+    name = "Arrange panes offers presets and reports a refused move"
+    try:
+        if not started(palette, name):
+            return False
+        palette.send(b"arrange panes\r")
+        if not palette.wait_until_squeezed("Sidebyside", READY_TIMEOUT) or not palette.wait_until_squeezed(
+            "Stacked", READY_TIMEOUT
+        ):
+            return check(name, False, f"presets missing: {visible(palette.painted)[-300:]!r}")
+        palette.send(b"stacked\r")
+        refused = palette.wait_until_squeezed("Originallayoutisinplace.", OUTCOME_TIMEOUT)
+        calls = log.read_text().splitlines()
+        moves = [call for call in calls if call.startswith("pane move ")]
+        passed = check(
+            name,
+            refused and len(moves) == 1 and moves[0].startswith("pane move w1:p2 --new-tab "),
+            f"drew: {visible(palette.painted)[-400:]!r}, moves: {moves!r}",
+        )
+        return passed
+    finally:
+        palette.close()
+
+
+def arrange_against_real_herdr() -> int:
+    import herdr_fixture as fixture
+
+    if fixture.HERDR is None or not BINARY.is_file():
+        print("Run `just fetch-herdr` and `cargo build` first.", file=sys.stderr)
+        return 1
+    for key in ("HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_WORKSPACE_ID", "HERDR_TAB_ID", "HERDR_PANE_ID"):
+        os.environ.pop(key, None)
+    with tempfile.TemporaryDirectory(prefix="arrange-", dir="/tmp") as directory:
+        home = Path(directory)
+        server = fixture.start_server_and_await_readiness(home)
+        try:
+            verify_arrangements(fixture, home)
+        finally:
+            fixture.herdr("server", "stop", home=home)
+            server.wait(timeout=10)
+    print(f"Layout, focus, terminals and recovery verified on Herdr {fixture.running_herdr_version()}")
+    return 0
+
+
+def verify_arrangements(fixture, home: Path) -> None:
+    def call(*args: str) -> dict:
+        return json.loads(fixture.herdr(*args, home=home).stdout)["result"]
+
+    call("workspace", "create", "--cwd", str(home))
+    origin = next(p for p in call("pane", "list")["panes"] if p["focused"])
+    a, tab, workspace = (origin[key] for key in ("pane_id", "tab_id", "workspace_id"))
+    call("tab", "rename", tab, "Original tab")
+    call("tab", "create", "--workspace", workspace, "--no-focus")
+
+    def split(pane: str) -> str:
+        return call("pane", "split", "--pane", pane, "--direction", "right", "--focus")["pane"]["pane_id"]
+
+    def layout() -> dict:
+        return call("pane", "layout", "--pane", a)["layout"]
+
+    def tabs() -> list[tuple[str, str]]:
+        return [(t["tab_id"], t["label"]) for t in call("tab", "list", "--workspace", workspace)["tabs"]]
+
+    def terminals() -> dict:
+        return {
+            p["pane_id"]: p["terminal_id"]
+            for p in call("pane", "list", "--workspace", workspace)["panes"]
+            if p["tab_id"] == tab
+        }
+
+    wrapper = shlex.join([fixture.HERDR, "--session", fixture.SESSION])
+    def choose(label: str, focus: str, lose_reply: bool = False) -> None:
+        body = ""
+        if lose_reply:
+            # Herdr has returned the first parked pane when this reply is lost.
+            body = f"""if [ "$1 $2" = "pane move" ]; then
+    count=0
+    if [ -f moves ]; then read -r count < moves; fi
+    count=$((count+1))
+    printf '%s\n' "$count" > moves
+    if [ "$count" = 3 ]; then
+        {wrapper} "$@" >/dev/null || exit $?
+        printf '%s\n' 'lost move reply' >&2
+        exit 1
+    fi
+fi
+"""
+        stub = write_stub(home / "arrange-herdr", f"#!/bin/sh\ncd {shlex.quote(str(home))} || exit 1\n"
+                          + body + f'exec {wrapper} "$@"\n')
+        palette = Palette(stub, home / "unused.log", home / "stderr", extra_env={
+            "HOME": str(home),
+            "XDG_CONFIG_HOME": str(home),
+            "HERDR_PLUGIN_CONTEXT_JSON": json.dumps({
+                "focused_pane_id": focus, "tab_id": tab, "workspace_id": workspace,
+            }),
+        })
+        try:
+            assert palette.wait_until_squeezed("Splitpane:right", READY_TIMEOUT), visible(palette.painted)
+            palette.send(b"arrange panes\r")
+            assert palette.wait_until_squeezed("".join(label.split()), OUTCOME_TIMEOUT), visible(palette.painted)
+            palette.send(label.lower().encode() + b"\r")
+            if lose_reply:
+                assert palette.wait_until_squeezed("Originallayoutisinplace.", OUTCOME_TIMEOUT), visible(palette.painted)
+            else:
+                assert palette.wait_for_exit(EXIT_TIMEOUT) == 0, visible(palette.painted)
+        finally:
+            palette.close()
+
+    original_tabs = tabs()
+    b = split(a)
+    two_terminals = terminals()
+    choose("Stacked", b)
+    two = layout()
+    assert two["splits"][0]["direction"] == "down" and two["focused_pane_id"] == b, two
+    assert terminals() == two_terminals and tabs() == original_tabs
+    choose("Side by side", b)
+    c = split(b)
+
+    three_terminals = terminals()
+    for label, first_child in [("Two side by side on the bottom", False), ("Two side by side on top", True)]:
+        choose(label, c)
+        three = layout()
+        outer, inner = three["splits"]
+        assert (outer["direction"], inner["direction"]) == ("down", "right"), three
+        assert (outer["rect"]["y"] == inner["rect"]["y"]) == first_child, three
+        assert ([p["pane_id"] for p in three["panes"]], three["focused_pane_id"]) == ([a, b, c], c), three
+        assert terminals() == three_terminals and tabs() == original_tabs
+
+    original = layout()
+    choose("Three columns", c, lose_reply=True)
+    assert layout() == original, layout()
+    assert terminals() == three_terminals and tabs() == original_tabs
+
+
 def main() -> int:
+    if sys.argv[1:] == ["--real-arrange"]:
+        return arrange_against_real_herdr()
     if not BINARY.is_file():
         print(f"no binary at {BINARY} — run `cargo build` first", file=sys.stderr)
         return 1
@@ -893,6 +1052,7 @@ def main() -> int:
     passed &= removed_icon_keys_are_ignored(scratch)
     passed &= every_footer_note_is_kept(scratch)
     passed &= a_generated_name_lands_without_a_keypress(scratch)
+    passed &= arranging_panes_offers_presets_and_reports_a_refused_move(scratch)
 
     return 0 if passed else 1
 

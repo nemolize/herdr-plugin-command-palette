@@ -186,7 +186,11 @@ mod tests {
                     assert!(
                         matches!(
                             r.as_str(),
-                            "pane list" | "tab list" | "workspace list" | "worktree list"
+                            "pane list"
+                                | "tab list"
+                                | "workspace list"
+                                | "worktree list"
+                                | crate::arrange::PRESETS
                         ),
                         "{}: unsupported resolve {r}",
                         e.id
@@ -338,6 +342,7 @@ mod tests {
             (&["pane", "resize"], 0),
             (&["pane", "close"], 1),
             (&["pane", "move"], 1),
+            (&["palette", "arrange-panes"], 3),
             // 2 is what an entry must supply, not what the CLI demands: pane's
             // `[LABEL]...` is optional only because `--clear` shares the verb.
             (&["pane", "rename"], 2),

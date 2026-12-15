@@ -81,6 +81,13 @@ repository behind the workspace you opened the palette from, listed by branch;
 one with uncommitted or untracked changes. `Esc` there backs out to the command
 list rather than closing the palette.
 
+`Arrange panes...` changes the layout of the tab you opened the palette from.
+With two panes, choose side by side or stacked. With three, choose an even row
+or column layout, or place two panes together on the left, right, top or bottom.
+Unzoom the tab first. The palette moves live panes through a temporary tab and
+back, keeping their processes, IDs and original tab. If interrupted, check for
+an `Arrange panes` tab holding any panes that still need to be moved back.
+
 Entries that need a name you must type — `Rename tab...`, `Rename workspace...`,
 `Rename pane...`, `Rename agent...` — open an input instead of a list. They act on what you were
 looking at when the palette opened, not on something you pick, and the input
@@ -138,7 +145,8 @@ entry — a merge would leave you unable to *remove* an entry, which is half of
 what correcting a catalog means. Start from
 [`herdr/catalog.toml`](herdr/catalog.toml) and edit.
 
-- `args` is appended to herdr's binary and run as written.
+- `args` is appended to herdr's binary and run as written. The palette handles
+  its own `palette arrange-panes` entry with the `layout presets` picker.
 - `{pane}`, `{tab}`, `{workspace}` resolve from the invocation's context — the
   pane you were in when the palette opened, not the palette's own pane. An entry
   naming an id the invocation lacks is not offered rather than failing when
@@ -247,9 +255,10 @@ Nothing enumerates Herdr's built-ins, so the catalog is hand-written argv — an
 it goes stale when Herdr changes its CLI. Three things make that visible rather
 than silent:
 
-- CI runs every entry against a real herdr, each in its own throwaway session,
-  and fails naming the entry id and the argv herdr rejected. Run it yourself
-  with `just fetch-herdr && just catalog-e2e`.
+- CI runs each CLI entry in a throwaway Herdr session and names the entry and
+  argv if Herdr rejects it. `Arrange panes...` is tested through the palette
+  with a real Herdr server. Run both checks with
+  `just fetch-herdr && just catalog-e2e arrange-e2e`.
 - `checked_against` pins the herdr release the entries were last verified on.
   When the running herdr is older, the palette says so in its footer rather than
   refusing — most entries still work. It is deliberately not

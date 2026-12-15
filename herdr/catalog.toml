@@ -12,7 +12,8 @@
 # dispatch naming a command id as the report of a drifted entry.
 checked_against = "0.9.3"
 
-# `args` is appended to $HERDR_BIN_PATH and run as-is.
+# `args` is appended to $HERDR_BIN_PATH. The palette handles its own
+# `palette arrange-panes` entry with the `layout presets` picker.
 #
 # `resolve` marks an entry that cannot name its target until open time. Its
 # value is the list API whose rows become the candidates; the chosen row's id is
@@ -74,6 +75,13 @@ title = "Split pane: down"
 args = ["pane", "split", "--pane", "{pane}", "--direction", "down"]
 contexts = ["pane"]
 binding = "split_horizontal"
+
+[[command]]
+id = "tab.layout.arrange"
+title = "Arrange panes..."
+args = ["palette", "arrange-panes", "{tab}", "{pane}", "{}"]
+resolve = "layout presets"
+contexts = ["pane"]
 
 
 # ─── Panes: moving focus ─────────────────────────────────────────────────────

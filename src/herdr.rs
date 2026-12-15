@@ -35,7 +35,7 @@ impl Herdr {
     /// The CLI reports an API failure in its JSON body, and the body is what
     /// names it — the exit status is 1 for an API error and 1 for a missing
     /// binary alike, so it cannot tell the two apart on its own.
-    fn call(&self, args: &[String]) -> Result<serde_json::Value, String> {
+    pub fn call(&self, args: &[impl AsRef<std::ffi::OsStr>]) -> Result<serde_json::Value, String> {
         let out = Proc::new(&self.bin)
             .args(args)
             .output()
