@@ -167,9 +167,8 @@ impl App {
         self.refilter();
     }
 
-    pub fn run_arrangement(&mut self, command: Command, confirmed: bool) -> Step {
-        self.frecency.record(&command.id);
-        Step::Run(Outcome::Arrangement { command, confirmed })
+    pub fn record_run(&mut self, id: &str) {
+        self.frecency.record(id);
     }
 
     /// Opens the free-text stage with `seed` already typed, so renaming
@@ -464,7 +463,10 @@ impl App {
                 self.leave_stage();
                 Step::Continue
             }
-            Stage::ConfirmArrangement(command) => self.run_arrangement(command.clone(), true),
+            Stage::ConfirmArrangement(command) => Step::Run(Outcome::Arrangement {
+                command: command.clone(),
+                confirmed: true,
+            }),
             Stage::Prompt { .. } => Step::Continue,
         }
     }

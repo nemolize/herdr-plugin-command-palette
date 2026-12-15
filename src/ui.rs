@@ -102,7 +102,13 @@ pub fn render(f: &mut Frame, app: &mut App) {
         ),
     };
 
-    let status = app.status_line().as_deref().map(status::paragraph);
+    let status = if matches!(app.stage, Stage::ConfirmArrangement(_))
+        && !arrangement_warning_fits(f.area())
+    {
+        Some(status::paragraph("Widen the popup to read the warning."))
+    } else {
+        app.status_line().as_deref().map(status::paragraph)
+    };
     let reserved = u16::from(header.is_some())
         + INPUT_ROWS
         + if matches!(app.stage, Stage::Prompt { .. }) {
@@ -383,6 +389,12 @@ mod render_tests {
     fn arrangement_requires_room_for_the_full_warning() {
         assert!(arrangement_warning_fits(Rect::new(0, 0, 32, MIN_ROWS)));
         assert!(!arrangement_warning_fits(Rect::new(0, 0, 12, MIN_ROWS)));
+        let mut app = app_with(Vec::new());
+        app.confirm_arrangement(command("arrange", "Arrange panes...", None));
+        let narrow = draw(&mut app, 20, MIN_ROWS).join(" ");
+        assert!(narrow.contains("Widen the popup to read the warning."));
+        let wide = draw(&mut app, 32, MIN_ROWS).join(" ");
+        assert!(wide.contains(crate::app::ARRANGEMENT_WARNING));
     }
 
     fn command(id: &str, title: &str, resolve: Option<&str>) -> Command {

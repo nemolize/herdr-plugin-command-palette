@@ -61,6 +61,7 @@ class Palette:
         errlog: Path,
         config: Path | None = None,
         extra_env: dict[str, str | None] | None = None,
+        size: tuple[int, int] | None = None,
     ):
         env = dict(
             os.environ,
@@ -92,8 +93,9 @@ class Palette:
 
         # Sized because a pty.fork() terminal starts at 0x0 and ratatui draws
         # nothing into an empty area — the palette would appear to render nothing.
+        rows, columns = size or (ROWS, COLUMNS)
         fcntl.ioctl(
-            self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLUMNS, 0, 0)
+            self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0)
         )
         os.set_blocking(self.fd, False)
         self.painted = ""

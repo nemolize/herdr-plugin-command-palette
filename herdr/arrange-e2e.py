@@ -131,6 +131,9 @@ fi
     choose("Stacked", b, switch_to=other_tab)
     assert layout() == original_two and tabs() == original_tabs
     call("tab", "focus", tab)
+    choose("Side by side", b, switch_to=other_tab)
+    assert layout() == original_two and tabs() == original_tabs
+    call("tab", "focus", tab)
     sibling = home / "second-workspace"
     sibling.mkdir()
     unrelated_tab = call(

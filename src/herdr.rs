@@ -22,6 +22,17 @@ struct ApiError {
     message: String,
 }
 
+#[derive(Deserialize)]
+pub struct WorkspaceTab {
+    pub tab_id: String,
+    pub label: String,
+}
+
+pub struct PaneMove {
+    pub source_tab: String,
+    pub target_tab: String,
+}
+
 #[derive(Clone)]
 pub struct Herdr {
     bin: String,
@@ -189,6 +200,64 @@ impl Herdr {
             })
             .map(seed_from_row)
             .unwrap_or_default()
+    }
+
+    pub fn tab_is_active(&self, workspace_id: &str, tab: &str) -> Result<bool, String> {
+        let result = self.call(&["workspace", "get", workspace_id])?;
+        let workspace = &result["workspace"];
+        let focused = workspace["focused"]
+            .as_bool()
+            .ok_or("Herdr returned no focus state for the workspace")?;
+        let active_tab = workspace["active_tab_id"]
+            .as_str()
+            .ok_or("Herdr returned no active tab for the workspace")?;
+        Ok(focused && active_tab == tab)
+    }
+
+    pub fn workspace_tabs(&self, workspace: &str) -> Result<Vec<WorkspaceTab>, String> {
+        let mut result = self.call(&["tab", "list", "--workspace", workspace])?;
+        serde_json::from_value(result["tabs"].take())
+            .map_err(|_| "Herdr returned an unreadable tab list".to_string())
+    }
+
+    pub fn move_pane_within_workspace(
+        &self,
+        workspace: &str,
+        pane: &str,
+        flags: &[&str],
+        destination: Option<&str>,
+    ) -> Result<PaneMove, String> {
+        let args = ["pane", "move", pane]
+            .into_iter()
+            .chain(flags.iter().copied())
+            .collect::<Vec<_>>();
+        let result = self.call(&args)?;
+        let moved = &result["move_result"];
+        if moved["changed"].as_bool() != Some(true) {
+            let reason = moved["reason"]
+                .as_str()
+                .unwrap_or("missing move confirmation");
+            return Err(format!("Herdr did not move {pane}: {reason}"));
+        }
+        let new_tab = moved["pane"]["tab_id"]
+            .as_str()
+            .ok_or("Herdr returned no destination tab")?;
+        let expected = destination.or_else(|| moved["created_tab"]["tab_id"].as_str());
+        if Some(new_tab) != expected
+            || moved["pane"]["pane_id"].as_str() != Some(pane)
+            || moved["pane"]["workspace_id"].as_str() != Some(workspace)
+        {
+            return Err(format!(
+                "Herdr returned an unexpected destination for {pane}"
+            ));
+        }
+        let source = moved["previous_tab_id"]
+            .as_str()
+            .ok_or("Herdr returned no source tab")?;
+        Ok(PaneMove {
+            source_tab: source.to_owned(),
+            target_tab: new_tab.to_owned(),
+        })
     }
 
     pub fn workspace_panes(&self, workspace: &str) -> Result<Vec<serde_json::Value>, String> {

@@ -234,7 +234,6 @@ fn run() -> Result<(), String> {
                     })
                 ) && !ui::arrangement_warning_fits(area)
                 {
-                    app.status = Some("Widen the popup to read the warning and confirm.".into());
                     Step::Continue
                 } else {
                     step
@@ -271,7 +270,12 @@ fn run() -> Result<(), String> {
             Step::CheckArrangement(command) => {
                 match arrange::needs_confirmation(&herdr, &command.args) {
                     Ok(true) => app.confirm_arrangement(command),
-                    Ok(false) => next = Some(app.run_arrangement(command, false)),
+                    Ok(false) => {
+                        next = Some(Step::Run(Outcome::Arrangement {
+                            command,
+                            confirmed: false,
+                        }))
+                    }
                     Err(e) => app.status = Some(e),
                 }
             }
@@ -286,6 +290,12 @@ fn run() -> Result<(), String> {
             // The ranking is saved before the dispatch is attempted, so a
             // failure still leaves the ordering updated — the user did pick it.
             Step::Run(outcome) => {
+                let arranging = if let Outcome::Arrangement { command, .. } = &outcome {
+                    app.record_run(&command.id);
+                    true
+                } else {
+                    false
+                };
                 if let Some(path) = frecency_path.as_deref() {
                     let _ = app.frecency().save(path);
                 }
@@ -296,6 +306,9 @@ fn run() -> Result<(), String> {
                     // Because a message printed after the popup closes is one
                     // nobody reads, the palette comes back carrying it instead.
                     Dispatched::Reopened(screen, e) => {
+                        if arranging {
+                            app.leave_stage();
+                        }
                         app.status = Some(e);
                         screen
                     }
@@ -366,7 +379,7 @@ fn dispatch(herdr: &Herdr, outcome: Outcome) -> Result<Option<String>, String> {
     if let Outcome::Arrangement { command, confirmed } = outcome {
         return arrange::apply(herdr, &command.args, confirmed)
             .map(|()| None)
-            .map_err(|e| format!("`{}` failed: {e}", command.id));
+            .map_err(|e| format!("{e}\n`{}` failed", command.id));
     }
     let (id, args) = argv(outcome);
     herdr

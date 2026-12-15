@@ -666,7 +666,7 @@ def a_generated_name_lands_without_a_keypress(scratch: Path) -> bool:
         palette.close()
 
 
-def arranging_panes_offers_presets_and_reports_a_refused_move(scratch: Path) -> bool:
+def arranging_panes_displays_recovery_tabs_at_the_height_floor(scratch: Path) -> bool:
     area = {"x": 0, "y": 0, "width": 80, "height": 24}
     panes = [
         {"pane_id": f"w1:p{i}", "tab_id": "w1:t1", "rect": dict(area, x=x, width=40)}
@@ -681,8 +681,13 @@ def arranging_panes_offers_presets_and_reports_a_refused_move(scratch: Path) -> 
         "pane layout": {"layout": layout},
         "pane list": {"panes": panes},
         "workspace get": {"workspace": {"focused": True, "active_tab_id": "w1:t1"}},
-        "tab list": {"tabs": [{"tab_id": "w1:t1"}]},
-        "pane move": {"move_result": {"changed": False, "reason": "zoomed_tab"}},
+        "tab list": {"tabs": [{"tab_id": "w1:t1", "label": "Original tab"}]},
+        "pane move": {"move_result": {
+            "changed": True,
+            "previous_tab_id": "w1:t4",
+            "created_tab": {"tab_id": "w1:t9"},
+            "pane": {"tab_id": "w1:t9", "workspace_id": "w1", "pane_id": "w1:p2"},
+        }},
     }
     script = 'case "$1 $2" in\n' + "".join(
         f'  "{command}") echo \'{json.dumps({"result": reply})}\' ;;\n'
@@ -690,8 +695,8 @@ def arranging_panes_offers_presets_and_reports_a_refused_move(scratch: Path) -> 
     ) + "esac"
     stub = write_stub(scratch / "herdr-arrange", STUB % script)
     log = scratch / "arrange.log"
-    palette = Palette(stub, log, scratch / "arrange.stderr")
-    name = "Arrange panes offers presets and reports a refused move"
+    palette = Palette(stub, log, scratch / "arrange.stderr", size=(6, 32))
+    name = "Arrange panes displays both recovery tabs at the height floor"
     try:
         if not started(palette, name):
             return False
@@ -704,12 +709,12 @@ def arranging_panes_offers_presets_and_reports_a_refused_move(scratch: Path) -> 
         if not palette.wait_until_squeezed("automaticnameandbasedirectorymaychange.", OUTCOME_TIMEOUT):
             return check(name, False, f"confirmation missing: {visible(palette.painted)[-300:]!r}")
         palette.send(b"\x1b[B\r")
-        refused = palette.wait_until_squeezed("Originallayoutisinplace.", OUTCOME_TIMEOUT)
+        saw_tabs = palette.wait_until_squeezed("Originaltabw1:t1Temporarytabw1:t9", OUTCOME_TIMEOUT)
         calls = log.read_text().splitlines()
         moves = [call for call in calls if call.startswith("pane move ")]
         passed = check(
             name,
-            refused and len(moves) == 1 and moves[0].startswith("pane move w1:p2 --new-tab "),
+            saw_tabs and len(moves) == 1 and moves[0].startswith("pane move w1:p2 --new-tab "),
             f"drew: {visible(palette.painted)[-400:]!r}, moves: {moves!r}",
         )
         return passed
@@ -741,7 +746,7 @@ def main() -> int:
     passed &= removed_icon_keys_are_ignored(scratch)
     passed &= every_footer_note_is_kept(scratch)
     passed &= a_generated_name_lands_without_a_keypress(scratch)
-    passed &= arranging_panes_offers_presets_and_reports_a_refused_move(scratch)
+    passed &= arranging_panes_displays_recovery_tabs_at_the_height_floor(scratch)
 
     return 0 if passed else 1
 
