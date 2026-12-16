@@ -29,4 +29,6 @@ lto = true
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
 syn = { version = "3", features = ["full", "visit"] }
-unicode-width = "0.2.2"
+# ratatui-core 0.1.2 double-counts halfwidth sound marks with unicode-width 0.2.3.
+# Remove the pin once the locked ratatui-core includes https://github.com/ratatui/ratatui/pull/2887.
+unicode-width = "=0.2.2"
