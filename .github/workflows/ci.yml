@@ -38,7 +38,7 @@ jobs:
       # taiki-e/install-action has no actionlint; mise reads actionlint's version from mise.toml.
       - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
-          version: 2026.12.17
+          version: 2026.12.18
           install_args: aqua:rhysd/actionlint
           cache: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
