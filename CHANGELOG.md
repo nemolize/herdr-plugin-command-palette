@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.0
+
+### Minor Changes
+
+- 6d75527: Add `Stop herdr server...` to the command palette; it asks for confirmation before killing every pane and agent
+
 ## 0.13.0
 
 ### Minor Changes
