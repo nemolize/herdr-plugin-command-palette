@@ -34,6 +34,7 @@ from catalog_placeholders import flag_before, resolved_args
 from catalog_verdicts import (
     agent_name,
     effect_target,
+    judged_by_exit_status,
     layout_rect,
     missing_effect,
     missing_rename,
@@ -257,6 +258,8 @@ def main() -> int:
 
         try:
             args = resolved_args(entry, fixture.ids)
+            if args == ["palette", "stop-server"]:
+                args = ["server", "stop"]
             target = effect_target(entry["id"], args)
             verb, direction, pane = target or (None, None, None)
             before = pane_rect(entry["id"], pane, home) if target else None
@@ -267,8 +270,7 @@ def main() -> int:
             if proc.returncode != 0:
                 rejected.append((entry["id"], args, proc.returncode, proc.stderr.strip()))
                 print(f"FAIL {entry['id']}", file=sys.stderr)
-            # `herdr update` answers in plain text; the palette judges it by exit status (src/herdr.rs).
-            elif args[0] != "update" and (
+            elif not judged_by_exit_status(args) and (
                 reason := unaccepted_response(proc.stdout, proc.stderr)
             ) is not None:
                 unaccepted.append(

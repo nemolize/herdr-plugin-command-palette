@@ -4,9 +4,9 @@
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
 
-use crate::app::{App, Outcome, Step};
+use crate::app::{App, Step};
 use crate::line_edit::Edit;
-use crate::ui::{arrangement_warning_fits, MIN_ROWS};
+use crate::ui::{warning_fits, MIN_ROWS};
 
 /// Dismissal is Esc or picking an entry — there is no click-outside-to-dismiss,
 /// because no mouse events reach a plugin at all, and the palette's own binding
@@ -84,12 +84,13 @@ fn apply(app: &mut App, event: Event, drawn: Rect) -> Option<Step> {
             app.move_selection(1);
             Step::Continue
         }
-        KeyCode::Enter => match app.confirm() {
-            Step::Run(Outcome::Arrangement {
-                confirmed: true, ..
-            }) if !arrangement_warning_fits(drawn) => Step::Continue,
-            step => step,
-        },
+        KeyCode::Enter
+            if app.proceed_is_selected()
+                && !app.warning().is_some_and(|w| warning_fits(w, drawn)) =>
+        {
+            Step::Continue
+        }
+        KeyCode::Enter => app.confirm(),
         _ => {
             if let Some(edit) = Edit::from_key(key) {
                 app.edit(edit);
@@ -104,8 +105,8 @@ fn apply(app: &mut App, event: Event, drawn: Rect) -> Option<Step> {
 #[cfg(test)]
 mod wiring_tests {
     use super::*;
-    use crate::app::Candidate;
     use crate::app::Stage;
+    use crate::app::{Candidate, Outcome};
     use crate::catalog::Command;
     use crate::frecency::Frecency;
     use crate::herdr::PluginAction;
@@ -123,6 +124,7 @@ mod wiring_tests {
             contexts: Vec::new(),
             resolve: resolve.map(str::to_string),
             prompt: None,
+            confirm: None,
             binding: None,
             retired_icon: None,
         }
@@ -170,7 +172,12 @@ mod wiring_tests {
     #[test]
     fn arrangement_requires_a_frame_that_shows_its_warning() {
         let mut app = app_with(Vec::new());
-        app.confirm_arrangement(command("arrange", "Arrange panes...", &[], None));
+        app.confirm_arrangement(command(
+            "arrange",
+            "Arrange panes...",
+            &[],
+            Some(crate::arrange::PRESETS),
+        ));
         let narrow = Rect::new(0, 0, 20, MIN_ROWS);
         apply(&mut app, key(KeyCode::Down), narrow);
         assert!(matches!(

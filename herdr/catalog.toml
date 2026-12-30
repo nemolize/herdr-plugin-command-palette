@@ -12,8 +12,9 @@
 # dispatch naming a command id as the report of a drifted entry.
 checked_against = "0.9.3"
 
-# `args` is appended to $HERDR_BIN_PATH. The palette handles its own
-# `palette arrange-panes` entry with the `layout presets` picker.
+# `args` is appended to $HERDR_BIN_PATH. The palette handles its own entries,
+# `palette arrange-panes` (the `layout presets` picker) and
+# `palette stop-server` (docs/adr/0003).
 #
 # `resolve` marks an entry that cannot name its target until open time. Its
 # value names the source of candidates. The palette fills {} in `args` with
@@ -39,6 +40,9 @@ checked_against = "0.9.3"
 # A pane entry names its target with {pane}, never with the CLI's --current:
 # --current resolves against the server's focused pane, which while the palette
 # is up is the popup rather than the pane it was opened from.
+#
+# `confirm` asks before the entry runs, with `Cancel` selected; its value is the
+# warning. Not allowed beside `resolve` or `prompt`.
 #
 # `contexts` uses the manifest's vocabulary: global | workspace | tab | pane.
 #
@@ -351,4 +355,11 @@ binding = "reload_config"
 id = "server.update"
 title = "Update herdr (live handoff)"
 args = ["update", "--handoff"]
+contexts = ["global", "workspace", "tab", "pane"]
+
+[[command]]
+id = "server.stop"
+title = "Stop herdr server..."
+args = ["palette", "stop-server"]
+confirm = "All panes and running agents will be killed."
 contexts = ["global", "workspace", "tab", "pane"]

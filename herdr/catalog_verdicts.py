@@ -11,6 +11,12 @@ import json
 from herdr_answer import answer, parse_envelope
 
 
+def judged_by_exit_status(args: list[str]) -> bool:
+    """Whether the palette reads only the exit status (src/herdr.rs), because
+    these commands answer in plain text or not at all."""
+    return args[:1] == ["update"] or args[:2] == ["server", "stop"]
+
+
 def unaccepted_response(stdout: str, stderr: str) -> str | None:
     """Why `read_response` in src/herdr.rs would call this answer a failure, or
     None when it would accept it. Mirrors its order: the envelope from stdout,

@@ -70,8 +70,8 @@ const INPUT_ROWS: u16 = 1;
 
 const FOOTER_ROWS: u16 = 1;
 
-pub fn arrangement_warning_fits(area: Rect) -> bool {
-    let warning = status::paragraph(crate::app::ARRANGEMENT_WARNING);
+pub fn warning_fits(warning: &str, area: Rect) -> bool {
+    let warning = status::paragraph(warning);
     let reserved = INPUT_ROWS + FLOOR_KEPT_CANDIDATE_ROWS;
     area.width > 0
         && area.height >= MIN_ROWS
@@ -92,7 +92,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
     // Herdr draws the pane's own frame; a second Block here doubled it. Its
     // title is static, so Targets shows the command name on a line of its own.
     let header = match &app.stage {
-        Stage::Commands | Stage::ConfirmArrangement(_) => None,
+        Stage::Commands | Stage::Confirm { .. } => None,
         Stage::Targets { command, .. } => Some(command.title.clone()),
         Stage::Prompt { command, .. } => Some(
             command
@@ -102,9 +102,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
         ),
     };
 
-    let status = if matches!(app.stage, Stage::ConfirmArrangement(_))
-        && !arrangement_warning_fits(f.area())
-    {
+    let status = if app.warning().is_some_and(|w| !warning_fits(w, f.area())) {
         Some(status::paragraph("Widen the popup to read the warning."))
     } else {
         app.status_line().as_deref().map(status::paragraph)
@@ -337,9 +335,7 @@ fn render_clusters(f: &mut Frame, clusters: &[String], x: u16, area: Rect) {
 fn render_footer(f: &mut Frame, app: &App, area: Rect) {
     let esc = match app.stage {
         Stage::Commands => "esc to close",
-        Stage::Targets { .. } | Stage::Prompt { .. } | Stage::ConfirmArrangement(_) => {
-            "esc to go back"
-        }
+        Stage::Targets { .. } | Stage::Prompt { .. } | Stage::Confirm { .. } => "esc to go back",
     };
     // The typing stage lists nothing, so counts there would read 0/0.
     let counts = match app.generate_row() {
@@ -387,8 +383,14 @@ mod render_tests {
 
     #[test]
     fn arrangement_requires_room_for_the_full_warning() {
-        assert!(arrangement_warning_fits(Rect::new(0, 0, 32, MIN_ROWS)));
-        assert!(!arrangement_warning_fits(Rect::new(0, 0, 12, MIN_ROWS)));
+        let fits = |width| {
+            warning_fits(
+                crate::app::ARRANGEMENT_WARNING,
+                Rect::new(0, 0, width, MIN_ROWS),
+            )
+        };
+        assert!(fits(32));
+        assert!(!fits(12));
         let mut app = app_with(Vec::new());
         app.confirm_arrangement(command("arrange", "Arrange panes...", None));
         let narrow = draw(&mut app, 20, MIN_ROWS).join(" ");
@@ -405,6 +407,7 @@ mod render_tests {
             contexts: Vec::new(),
             resolve: resolve.map(str::to_string),
             prompt: None,
+            confirm: None,
             binding: None,
             retired_icon: None,
         }
