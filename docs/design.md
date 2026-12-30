@@ -231,7 +231,9 @@ changes its CLI.** Three mitigations:
   exactly how `pane.move.tab` shipped with `--tab` and no `--split`. An entry
   that exits 0 must also answer with the envelope `read_response` accepts — a
   non-null `result` and no `error` — or the palette would report an action that
-  worked as a failure (#146). Resize and swap entries must also move their
+  worked as a failure (#146). `update` and `server stop` are the exceptions:
+  they answer in plain text or not at all, so their exit status is the whole
+  answer. Resize and swap entries must also move their
   pane, read from `herdr pane layout` before and after: herdr answers both
   well when they change nothing, so the fixture surrounds `{pane}` with a
   neighbour on every side and a no-op or wrong-way entry fails (#119).
@@ -273,6 +275,10 @@ contexts = ["global", "workspace", "tab", "pane"]
 ```
 
 An entry with no `resolve` key runs exactly as written.
+
+An entry that cannot be taken back may carry a `confirm` key, whose value is a
+warning shown before it runs, with `Cancel` selected. `resolve` and `prompt`
+entries may not carry it, so that no path skips the question.
 
 `worktree list` is a listing that does not share that shape. Every
 row's `label` is the repository's name, there is no `focused`, and there is no

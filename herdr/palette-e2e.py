@@ -98,6 +98,11 @@ exit 0"""
 )
 
 
+REJECTS_STOP = STUB % """if [ "$1 $2" = "server stop" ]; then echo 'stop refused' >&2; exit 1; fi
+echo '{"result":{"type":"ok"}}'
+exit 0"""
+
+
 def check(name: str, ok: bool, detail: str) -> bool:
     print(f"{'ok  ' if ok else 'FAIL'} {name}", file=sys.stderr)
     if not ok:
@@ -722,6 +727,32 @@ def arranging_panes_displays_recovery_tabs_at_the_height_floor(scratch: Path) ->
         palette.close()
 
 
+def a_refused_stop_is_not_resent_by_one_more_enter(scratch: Path) -> bool:
+    # Its own directory, so the stop it ranks does not reorder other tests' lists.
+    own = scratch / "stop"
+    own.mkdir()
+    stub = write_stub(own / "herdr-rejects-stop", REJECTS_STOP)
+    log = own / "stop.log"
+    log.write_text("")
+    palette = Palette(stub, log, own / "stop.stderr")
+    name = "a refused server stop is reported, and one more enter does not resend it"
+    try:
+        if not started(palette, name):
+            return False
+        palette.send(b"stop herdr\r")
+        if not palette.wait_until_squeezed("agentswillbekilled.", OUTCOME_TIMEOUT):
+            return check(name, False, f"confirmation missing: {visible(palette.painted)[-300:]!r}")
+        palette.send(b"\x1b[B\r")
+        if not palette.wait_until_squeezed("stoprefused", OUTCOME_TIMEOUT):
+            return check(name, False, f"failure missing: {visible(palette.painted)[-300:]!r}")
+        palette.send(b"\r")
+        palette.wait_for_exit(2.0)
+        stops = [call for call in log.read_text().splitlines() if call == "server stop"]
+        return check(name, len(stops) == 1, f"stop was sent {len(stops)} times")
+    finally:
+        palette.close()
+
+
 def main() -> int:
     if not BINARY.is_file():
         print(f"no binary at {BINARY} — run `cargo build` first", file=sys.stderr)
@@ -747,6 +778,7 @@ def main() -> int:
     passed &= every_footer_note_is_kept(scratch)
     passed &= a_generated_name_lands_without_a_keypress(scratch)
     passed &= arranging_panes_displays_recovery_tabs_at_the_height_floor(scratch)
+    passed &= a_refused_stop_is_not_resent_by_one_more_enter(scratch)
 
     return 0 if passed else 1
 

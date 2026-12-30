@@ -294,10 +294,12 @@ fn run() -> Result<(), String> {
                     // Because a message printed after the popup closes is one
                     // nobody reads, the palette comes back carrying it instead.
                     Dispatched::Reopened(screen, e) => {
+                        // An arrangement that needed no confirmation is still
+                        // on its preset list.
                         if arranging {
                             app.leave_stage();
                         }
-                        app.status = Some(e);
+                        app.report_failure(e);
                         screen
                     }
                 };
@@ -714,6 +716,7 @@ esac
             contexts: contexts.iter().map(|s| s.to_string()).collect(),
             resolve: None,
             prompt: None,
+            confirm: None,
             binding: None,
             retired_icon: None,
         }

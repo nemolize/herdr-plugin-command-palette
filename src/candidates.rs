@@ -88,6 +88,7 @@ mod tests {
             contexts: contexts.iter().map(|s| s.to_string()).collect(),
             resolve: None,
             prompt: None,
+            confirm: None,
             binding: None,
             retired_icon: None,
         }

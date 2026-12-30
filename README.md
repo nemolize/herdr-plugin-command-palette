@@ -90,6 +90,10 @@ an `Arrange panes` tab holding any panes that still need to be moved back.
 The workspace's first tab asks for confirmation before moving panes because
 Herdr may change the workspace's automatic name and base directory.
 
+`Stop herdr server...` kills every pane and the agents running in them. It asks
+first, with `Cancel` selected; move to `Stop herdr server` and press `Enter` to
+go ahead.
+
 Entries that need a name you must type — `Rename tab...`, `Rename workspace...`,
 `Rename pane...`, `Rename agent...` — open an input instead of a list. They act on what you were
 looking at when the palette opened, not on something you pick, and the input
@@ -165,6 +169,9 @@ what correcting a catalog means. Start from
   labels the input, and what you type is substituted for `{text}`. A rename
   opens seeded with the current name of what it acts on. The text becomes a
   single argument, so a name with spaces is not split.
+- `confirm` marks an entry to ask about before it runs. Its value is the
+  warning shown, and the entry runs only after you move off `Cancel`. An entry
+  that also has `resolve` or `prompt` is skipped.
 - `contexts` limits where the entry is offered.
 - `binding` names the `[keys]` action in **your** `config.toml` that does the
   same thing, so the palette can show the key beside the entry (see below).

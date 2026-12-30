@@ -31,6 +31,10 @@ pub struct Command {
     /// `args`. Absent means the entry needs no typed argument.
     #[serde(default)]
     pub prompt: Option<String>,
+    /// The warning shown before the entry runs. Present means it runs only
+    /// after a second pick.
+    #[serde(default)]
+    pub confirm: Option<String>,
     /// The `[keys]` action name this entry runs the same operation as, so the
     /// palette can show the key that reaches it without the palette. Herdr's
     /// action names are a separate vocabulary from the argv, so nothing derives
@@ -100,6 +104,14 @@ pub fn rejection(c: &Command) -> Option<String> {
         return Some("`layout presets` requires `palette arrange-panes <tab> <pane> {}`".into());
     }
 
+    if c.args == crate::herdr::STOP_SERVER && c.confirm.is_none() {
+        return Some("`palette stop-server` requires `confirm`".into());
+    }
+
+    // Refused rather than ignored: the entry would run unconfirmed.
+    if c.confirm.is_some() && (c.resolve.is_some() || c.prompt.is_some()) {
+        return Some("`confirm` with `resolve` or `prompt`".into());
+    }
     if c.resolve.is_some() && c.prompt.is_some() {
         return Some("`resolve` and `prompt` on one entry".into());
     }
@@ -183,7 +195,7 @@ mod tests {
     #[test]
     fn no_shipped_text_widens_in_a_cjk_locale() {
         for e in &shipped().commands {
-            for text in std::iter::once(&e.title).chain(&e.prompt) {
+            for text in std::iter::once(&e.title).chain(&e.prompt).chain(&e.confirm) {
                 assert!(same_width_in_every_locale(text), "{}: {text}", e.id);
             }
         }
@@ -263,6 +275,7 @@ mod tests {
             contexts: vec![],
             resolve: resolve.map(str::to_owned),
             prompt: prompt.map(str::to_owned),
+            confirm: None,
             binding: None,
             retired_icon: None,
         };
@@ -368,6 +381,7 @@ mod tests {
             (&["workspace", "close"], 1),
             (&["workspace", "rename"], 2),
             (&["server", "reload-config"], 0),
+            (&["palette", "stop-server"], 0),
             (&["update"], 0),
             // The worktree rows from 0.9.3.
             (&["worktree", "create"], 0),
@@ -460,8 +474,34 @@ mod tests {
             contexts: vec![],
             resolve: None,
             prompt: None,
+            confirm: None,
             binding: None,
             retired_icon: None,
+        }
+    }
+
+    #[test]
+    fn the_shipped_server_stop_asks_first() {
+        let catalog = shipped();
+        let stop = catalog.commands.iter().find(|e| e.id == "server.stop");
+        let mut stop = stop.expect("shipped").clone();
+        assert_eq!(stop.args, crate::herdr::STOP_SERVER);
+        stop.confirm = None;
+        assert!(super::rejection(&stop).is_some());
+    }
+
+    #[test]
+    fn a_confirmation_that_would_be_skipped_is_rejected() {
+        let entry = |extra: &str| -> Command {
+            let text = format!("id = \"x\"\ntitle = \"X\"\nconfirm = \"Sure?\"\n{extra}");
+            toml::from_str(&text).unwrap()
+        };
+        for extra in [
+            "resolve = \"tab list\"\nargs = [\"a\", \"{}\"]",
+            "prompt = \"Name\"\nargs = [\"a\", \"{text}\"]",
+        ] {
+            let why = super::rejection(&entry(extra)).unwrap();
+            assert!(why.contains("`confirm`"), "{why}");
         }
     }
 

@@ -74,7 +74,13 @@ pub enum Stage {
         command: Command,
         targets: Vec<Target>,
     },
-    ConfirmArrangement(Command),
+    /// The rows are `choices`, the one that backs out first so that it is the
+    /// one selected on arrival.
+    Confirm {
+        command: Command,
+        warning: String,
+        choices: [String; 2],
+    },
     Prompt {
         command: Command,
         args: Vec<String>,
@@ -161,7 +167,16 @@ impl App {
     }
 
     pub fn confirm_arrangement(&mut self, command: Command) {
-        self.stage = Stage::ConfirmArrangement(command);
+        let choices = ARRANGEMENT_CHOICES.map(str::to_owned);
+        self.enter_confirm(command, ARRANGEMENT_WARNING.to_string(), choices);
+    }
+
+    fn enter_confirm(&mut self, command: Command, warning: String, choices: [String; 2]) {
+        self.stage = Stage::Confirm {
+            command,
+            warning,
+            choices,
+        };
         self.status = None;
         self.selection.clear_query();
         self.refilter();
@@ -196,13 +211,32 @@ impl App {
         let notes = matches!(self.stage, Stage::Commands)
             .then_some(self.startup_notes.as_slice())
             .unwrap_or_default();
-        let warning =
-            matches!(self.stage, Stage::ConfirmArrangement(_)).then_some(ARRANGEMENT_WARNING);
-        let parts: Vec<&str> = warning
+        let parts: Vec<&str> = self
+            .warning()
             .into_iter()
             .chain(self.status.iter().chain(notes).map(String::as_str))
             .collect();
         (!parts.is_empty()).then(|| parts.join(SEPARATOR))
+    }
+
+    pub fn warning(&self) -> Option<&str> {
+        match &self.stage {
+            Stage::Confirm { warning, .. } => Some(warning),
+            _ => None,
+        }
+    }
+
+    pub fn proceed_is_selected(&self) -> bool {
+        matches!(self.stage, Stage::Confirm { .. }) && self.selection.selected() == Some(1)
+    }
+
+    /// Shows why a run failed. A confirmation is left behind, so that one more
+    /// Enter cannot send the same thing again.
+    pub fn report_failure(&mut self, error: String) {
+        if matches!(self.stage, Stage::Confirm { .. }) {
+            self.leave_stage();
+        }
+        self.status = Some(error);
     }
 
     /// Backs out to the command list. Returns false when already there, which
@@ -249,7 +283,7 @@ impl App {
         match &self.stage {
             Stage::Commands => self.candidates.len(),
             Stage::Targets { targets, .. } => targets.len(),
-            Stage::ConfirmArrangement(_) => ARRANGEMENT_CHOICES.len(),
+            Stage::Confirm { choices, .. } => choices.len(),
             Stage::Prompt { .. } => 0,
         }
     }
@@ -262,7 +296,7 @@ impl App {
         match &self.stage {
             Stage::Commands => &self.candidates[i].title,
             Stage::Targets { targets, .. } => &targets[i].label,
-            Stage::ConfirmArrangement(_) => ARRANGEMENT_CHOICES[i],
+            Stage::Confirm { choices, .. } => &choices[i],
             Stage::Prompt { .. } => "",
         }
     }
@@ -459,14 +493,21 @@ impl App {
                 self.frecency.record(&id);
                 Step::Run(Outcome::Command { id, args })
             }
-            Stage::ConfirmArrangement(_) if i == 0 => {
+            Stage::Confirm { .. } if i == 0 => {
                 self.leave_stage();
                 Step::Continue
             }
-            Stage::ConfirmArrangement(command) => Step::Run(Outcome::Arrangement {
-                command: command.clone(),
-                confirmed: true,
-            }),
+            Stage::Confirm { command, .. } => {
+                if command.resolve.as_deref() == Some(crate::arrange::PRESETS) {
+                    return Step::Run(Outcome::Arrangement {
+                        command: command.clone(),
+                        confirmed: true,
+                    });
+                }
+                let (id, args) = (command.id.clone(), command.args.clone());
+                self.frecency.record(&id);
+                Step::Run(Outcome::Command { id, args })
+            }
             Stage::Prompt { .. } => Step::Continue,
         }
     }
@@ -477,6 +518,10 @@ impl App {
             Step::NeedsTargets(c)
         } else if c.needs_text() {
             Step::NeedsPrompt(c)
+        } else if let Some(warning) = c.confirm.clone() {
+            let proceed = c.title.trim_end_matches('.').to_string();
+            self.enter_confirm(c, warning, ["Cancel".to_string(), proceed]);
+            Step::Continue
         } else {
             self.frecency.record(&c.id);
             Step::Run(Outcome::Command {
@@ -504,6 +549,7 @@ mod tests {
             contexts: vec![],
             resolve: resolve.map(str::to_owned),
             prompt: None,
+            confirm: None,
             binding: None,
             retired_icon: None,
         }
@@ -514,6 +560,50 @@ mod tests {
             cmds.into_iter().map(Candidate::from_command).collect(),
             Frecency::default(),
         )
+    }
+
+    fn app_confirming_a_stop() -> App {
+        let stop = Cmd {
+            confirm: Some("Everything dies.".into()),
+            ..cmd("server.stop", "Stop...", &["server", "stop"], None)
+        };
+        let mut app = app_with(vec![stop]);
+        assert!(matches!(app.confirm(), Step::Continue), "runs nothing yet");
+        app
+    }
+
+    #[test]
+    fn a_confirmed_entry_arrives_on_cancel_and_backs_out_without_running() {
+        let mut app = app_confirming_a_stop();
+        assert_eq!(app.rows(), ["Cancel", "Stop"]);
+        assert_eq!(app.status_line().as_deref(), Some("Everything dies."));
+        assert!(!app.proceed_is_selected());
+        assert!(matches!(app.confirm(), Step::Continue));
+        assert!(matches!(app.stage, Stage::Commands));
+    }
+
+    #[test]
+    fn picking_the_second_row_runs_the_confirmed_entry() {
+        let mut app = app_confirming_a_stop();
+        app.move_selection(1);
+        assert!(app.proceed_is_selected());
+        match app.confirm() {
+            Step::Run(Outcome::Command { id, args }) => {
+                assert_eq!(id, "server.stop");
+                assert_eq!(args, ["server", "stop"]);
+            }
+            _ => panic!("expected the command to run"),
+        }
+    }
+
+    #[test]
+    fn a_failed_run_leaves_the_confirmation_behind() {
+        let mut app = app_confirming_a_stop();
+        app.move_selection(1);
+        app.confirm();
+        app.report_failure("refused".into());
+        assert!(matches!(app.stage, Stage::Commands));
+        assert_eq!(app.status_line().as_deref(), Some("refused"));
     }
 
     #[test]

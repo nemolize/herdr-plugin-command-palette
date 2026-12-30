@@ -9,6 +9,10 @@ use crate::listing::{
     worktree_list_args, worktree_target, Target, WorktreeKey,
 };
 
+/// The palette's own name for `server stop`, so that a binary predating
+/// `confirm` cannot run the shipped entry (docs/adr/0003).
+pub const STOP_SERVER: [&str; 2] = ["palette", "stop-server"];
+
 #[derive(Deserialize)]
 struct Envelope {
     #[serde(default)]
@@ -86,27 +90,45 @@ impl Herdr {
         if args.first().map(String::as_str) == Some("update") {
             return self.update(args).map(Some);
         }
+        if args == STOP_SERVER {
+            return self.stop_server().map(|()| None);
+        }
         self.call(args).map(|_| None)
     }
 
     /// `herdr update` refuses to run with `HERDR_ENV` set, which plugin panes
-    /// inherit. It answers in plain text, so success is the exit status.
+    /// inherit.
     fn update(&self, args: &[String]) -> Result<String, String> {
-        let out = Proc::new(&self.bin)
-            .args(args)
-            .env_remove("HERDR_ENV")
+        let mut proc = Proc::new(&self.bin);
+        proc.args(args).env_remove("HERDR_ENV");
+        let said = self.judged_by_exit_status(proc, "herdr update")?;
+        Ok(if said.is_empty() {
+            "herdr update finished with no output".to_string()
+        } else {
+            said
+        })
+    }
+
+    /// `server stop` answers nothing at all on success.
+    fn stop_server(&self) -> Result<(), String> {
+        let mut proc = Proc::new(&self.bin);
+        proc.args(["server", "stop"]);
+        self.judged_by_exit_status(proc, "herdr server stop")
+            .map(|_| ())
+    }
+
+    /// For a command that answers in plain text or not at all, so there is no
+    /// envelope to read. Either way the value is what herdr said.
+    fn judged_by_exit_status(&self, mut proc: Proc, name: &str) -> Result<String, String> {
+        let out = proc
             .output()
             .map_err(|e| format!("could not run {}: {e}", self.bin))?;
         let said = what_herdr_said(&out.stdout, &out.stderr);
         if out.status.success() {
-            return Ok(if said.is_empty() {
-                "herdr update finished with no output".to_string()
-            } else {
-                said
-            });
+            return Ok(said);
         }
         Err(if said.is_empty() {
-            format!("herdr update exited {}", out.status)
+            format!("{name} exited {}", out.status)
         } else {
             said
         })
@@ -499,6 +521,7 @@ pub(crate) fn write_stub(path: &std::path::Path, script: &str) {
 
 #[cfg(test)]
 mod tests {
+    use super::STOP_SERVER;
     use super::{read_response, write_stub, Herdr, PluginAction, Proc};
 
     /// The envelope's own error is what names a failure; the exit status is 1
@@ -732,6 +755,23 @@ echo plain text, not an envelope"#,
             .dispatch(&["update".to_string(), "--handoff".to_string()])
             .unwrap_err();
         assert_eq!(err, "download failed");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn server_stop_is_judged_by_its_exit_status_alone() {
+        let dir = std::env::temp_dir().join(format!("herdr-stop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let args = STOP_SERVER.map(str::to_owned);
+
+        let silent = stub(&dir, r#"[ "$*" = "server stop" ]"#);
+        assert_eq!(silent.dispatch(&args), Ok(None));
+        let refused = dir.join("refused");
+        std::fs::create_dir_all(&refused).unwrap();
+        let err = stub(&refused, "echo 'no server' >&2; exit 1")
+            .dispatch(&args)
+            .unwrap_err();
+        assert_eq!(err, "no server");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
