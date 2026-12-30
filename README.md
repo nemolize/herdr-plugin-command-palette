@@ -152,7 +152,8 @@ what correcting a catalog means. Start from
 [`herdr/catalog.toml`](herdr/catalog.toml) and edit.
 
 - `args` is appended to herdr's binary and run as written. The palette handles
-  its own `palette arrange-panes` entry.
+  two entries of its own: `palette arrange-panes`, and `palette stop-server`,
+  which requires `confirm`.
 - `{pane}`, `{tab}`, `{workspace}` resolve from the invocation's context — the
   pane you were in when the palette opened, not the palette's own pane. An entry
   naming an id the invocation lacks is not offered rather than failing when
