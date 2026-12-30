@@ -216,19 +216,36 @@ backs up `just zizmor` on the platform side. Renovate moves the pins (above); a
 pin changed by hand takes both the SHA of the release's tag and that tag as its
 comment, and `just zizmor` confirms they agree.
 
+## Repository security settings
+
+Besides the ruleset and `sha_pinning_required` above, these are GitHub settings
+that no file in the repository configures:
+
+- **Release immutability**: once a release is published, its assets and its tag
+  cannot be changed, and GitHub attests the release (`gh release verify <tag>`).
+  It covers only releases published after the setting was turned on; v0.14.0
+  and earlier stay mutable. A published release's tag name cannot be reused even
+  after the release and tag are deleted, so ship a fix as the next version.
+- **CodeQL default setup**: scans the code and the workflows. It is not among
+  the required checks above.
+- **Private vulnerability reporting**: a reporter can reach the maintainer
+  without opening a public issue.
+- **Workflow approval for outside contributors**: every fork pull request from
+  one waits for approval before its workflows run, not only a first
+  contribution.
+
 ## Releases
 
 How a release is cut, retried and recovered is in [`docs/release.md`](release.md).
 
 ## Not covered here
 
-**Release supply chain.** `Release` publishes a `SHA256SUMS` alongside the five
-assets, which is the whole of it — **signing and build provenance are not
-addressed by anything here**, and a checksum published beside the artefact it
-describes attests only that the two were written together. `cargo deny` guards
-the *dependency* chain, a different one: a compromised dependency ships inside a
-perfectly signed asset, and no amount of dependency auditing detects a tampered
-release. Called out so a green CI badge is not mistaken for having covered it.
+**Build provenance.** Nothing ties a published asset to the workflow run that
+built it (#440). Release immutability protects an asset only from the moment it
+is published, and `SHA256SUMS`, written beside the assets, attests only that they
+were written together. `cargo deny` checks the dependencies, not the published
+assets. Called out so a green CI badge is not mistaken for proof of where an
+asset came from.
 
 **Termux.** Nothing in CI runs on Android. `Release`'s Android asset is built
 and inspected, never executed — the assertion that it is an Android binary reads

@@ -211,8 +211,6 @@ jobs:
           done
           ls -l dist
 
-      # The only integrity signal a release carries — docs/ci.md records signing
-      # and build provenance as still uncovered.
       - run: cd dist && sha256sum "$BIN_NAME"-* > SHA256SUMS && cat SHA256SUMS
 
       # This file runs at the caller's commit but the tree above is the draft's,
